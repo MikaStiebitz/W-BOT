@@ -12,3 +12,5 @@ config/calibration.yaml
 config/fluidnc/
 *.tmp
 .DS_Store
+.impeccable/
+docs/*.tmp.png
