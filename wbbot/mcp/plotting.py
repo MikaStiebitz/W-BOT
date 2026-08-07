@@ -468,16 +468,26 @@ def _format_tick(value: float, step: float) -> str:
     return text_value or "0"
 
 
+#: Smallest cap height that stays readable with a 2 mm marker. Below roughly
+#: six stroke widths the counters close up and digits turn into blobs.
+MIN_READABLE_TEXT_MM = 12.0
+
+
 def draw_axes(window: PlotWindow, *,
               x_range: tuple[float, float],
               y_range: tuple[float, float],
               tick_spacing: tuple[float, float] | None = None,
               labels: bool = True,
-              label_height_mm: float = 6.0,
-              tick_length_mm: float = 3.0,
+              label_height_mm: float = MIN_READABLE_TEXT_MM,
+              tick_length_mm: float = 6.0,
               axis_labels: tuple[str, str] = ("x", "y"),
               arrows: bool = True) -> tuple[list[Polyline], dict]:
-    """Draw labelled axes for a plot window."""
+    """Draw labelled axes for a plot window.
+
+    ``label_height_mm`` defaults to 12 mm rather than something typographically
+    small: a whiteboard marker lays down a 2 mm line, so a 6 mm digit is three
+    stroke widths tall and reads as a smudge from across the room.
+    """
     polylines: list[Polyline] = []
 
     x0b, _ = window.to_board_point(x_range[0], 0.0)
@@ -549,9 +559,8 @@ def draw_axes(window: PlotWindow, *,
                       [axis_x + tick_length_mm, by]]), closed=False))
         if labels and abs(value) > step_y * 1e-6:
             label = _format_tick(value, step_y)
-            width, _ = font.measure(label, label_height_mm)
             polylines.extend(font.render(
-                label, axis_x - tick_length_mm - width * 0.35, by,
+                label, axis_x - tick_length_mm - label_height_mm * 0.35, by,
                 label_height_mm, align="right", baseline="middle"))
 
     if labels and axis_labels:
@@ -565,8 +574,14 @@ def draw_axes(window: PlotWindow, *,
                 axis_labels[1], axis_x + tick_length_mm + label_height_mm * 0.4,
                 y1b - label_height_mm * 1.2, label_height_mm))
 
-    info = {"tick_spacing": [step_x, step_y],
-            "x_ticks": len(tick_values_x), "y_ticks": len(tick_values_y)}
+    info: dict = {"tick_spacing": [step_x, step_y],
+                  "x_ticks": len(tick_values_x), "y_ticks": len(tick_values_y),
+                  "label_height_mm": label_height_mm, "notes": []}
+    if labels and label_height_mm < MIN_READABLE_TEXT_MM:
+        info["notes"].append(
+            f"tick labels are {label_height_mm:g} mm tall; below "
+            f"{MIN_READABLE_TEXT_MM:g} mm a 2 mm marker fills them in. "
+            f"Use a larger label_height_mm or labels=False.")
     return polylines, info
 
 

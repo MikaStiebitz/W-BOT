@@ -584,3 +584,64 @@ async def test_built_server_lists_and_calls_tools(machine):
         name="draw_circle", arguments={"cx": 750, "cy": 500, "radius": 99999}))
     assert failed.is_error
     assert not json.loads(failed.content[0].text)["ok"]
+
+
+# ======================================================================
+# text alignment
+# ======================================================================
+
+def test_text_alignment_shifts_the_whole_block_against_the_anchor():
+    """`align` must move the block, not merely align lines inside it.
+
+    Aligning only within the block makes `align` a silent no-op for
+    single-line text, because one line is always as wide as its own block —
+    which is what every axis label is.
+
+    The comparison is between alignments rather than against absolute ink
+    extents, because alignment works on the advance box: a glyph's side
+    bearing legitimately leaves a few millimetres of air at the edge.
+    """
+    from wbbot.core.hershey import default_font
+    font = default_font()
+    width, _ = font.measure("ABC", 30.0)
+
+    def ink_left(align: str) -> float:
+        paths = font.render("ABC", 100.0, 0.0, 30.0, align=align)
+        return float(np.vstack([p.points for p in paths])[:, 0].min())
+
+    left, centre, right = ink_left("left"), ink_left("center"), ink_left("right")
+    assert centre - left == pytest.approx(-width / 2, abs=0.01)
+    assert right - left == pytest.approx(-width, abs=0.01)
+
+
+def test_multiline_text_centres_its_lines_on_each_other():
+    from wbbot.core.hershey import default_font
+    font = default_font()
+    paths = font.render("AB\nCDEF", 100.0, 0.0, 30.0, align="center")
+    ys = np.concatenate([p.points[:, 1] for p in paths])
+    split = (ys.min() + ys.max()) / 2
+
+    def centre_of(upper: bool) -> float:
+        xs = np.concatenate([
+            p.points[:, 0] for p in paths
+            if (p.points[:, 1].mean() > split) == upper])
+        return (float(xs.min()) + float(xs.max())) / 2
+
+    assert abs(centre_of(True) - centre_of(False)) < 6.0, \
+        "the two lines are not centred on each other"
+
+
+def test_axis_labels_default_to_a_readable_size():
+    """A 6 mm digit drawn with a 2 mm marker is a smudge."""
+    from wbbot.mcp.plotting import MIN_READABLE_TEXT_MM
+    window = PlotWindow.fit((-10, 10), (-1, 1), (100, 100, 800, 400))
+    _, info = P.draw_axes(window, x_range=(-10, 10), y_range=(-1, 1))
+    assert info["label_height_mm"] >= MIN_READABLE_TEXT_MM
+    assert not info["notes"]
+
+
+def test_small_axis_labels_are_flagged():
+    window = PlotWindow.fit((-10, 10), (-1, 1), (100, 100, 800, 400))
+    _, info = P.draw_axes(window, x_range=(-10, 10), y_range=(-1, 1),
+                          label_height_mm=5.0)
+    assert any("fills them in" in n for n in info["notes"])

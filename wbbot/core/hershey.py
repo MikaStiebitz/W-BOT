@@ -417,14 +417,25 @@ class StrokeFont:
         cos_a = math.cos(math.radians(angle_deg))
         sin_a = math.sin(math.radians(angle_deg))
 
+        # The alignment does two things: it positions the whole block relative
+        # to the anchor, and it aligns the lines within the block. Doing only
+        # the second (the easy mistake) makes `align` a no-op for single-line
+        # text, because one line is always exactly as wide as its block.
+        if align == "center":
+            block_offset = -block_w / 2.0
+        elif align == "right":
+            block_offset = -block_w
+        else:
+            block_offset = 0.0
+
         out: list[Polyline] = []
         for row, line in enumerate(lines):
             if align == "center":
-                pen_x = (block_w - widths[row]) / 2.0
+                pen_x = block_offset + (block_w - widths[row]) / 2.0
             elif align == "right":
-                pen_x = block_w - widths[row]
+                pen_x = block_offset + (block_w - widths[row])
             else:
-                pen_x = 0.0
+                pen_x = block_offset
             pen_y = y_offset - row * self.line_height
 
             for i, ch in enumerate(line):

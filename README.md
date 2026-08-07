@@ -13,6 +13,12 @@ wbbot selftest          # draws a square and a triangle in the simulator
 wbbot serve             # http://127.0.0.1:8000
 ```
 
+![What the simulator actually drew](docs/board-render.png)
+
+*Reconstructed from the simulator's recorded pen-down segments — not a preview.
+Axes and `sin(x)/x` in black, a polar rose and a circle in red, the label and a
+rounded rectangle in blue, and the quadratic formula rendered from LaTeX.*
+
 ---
 
 ## What it does
@@ -23,7 +29,7 @@ wbbot serve             # http://127.0.0.1:8000
 | **Multi-colour** | Lab colour separation onto the three loaded markers, never more than 2 revolver changes |
 | **Live drawing** | The mouse steers the gondola in real time; measured latency < 150 ms |
 | **Calibration** | Guided wizard, least-squares fit of 10 machine parameters, residual report |
-| **MCP server** | 31 tools so Claude can plot functions, write text and equations, and — with a camera — see the board and react |
+| **MCP server** | 33 tools so Claude can plot functions, write text and equations, and — with a camera — see the board and react |
 | **Web UI** | Board view with accuracy heatmap, live preview, progress and ETA |
 
 ---
@@ -154,7 +160,7 @@ uses the simulator.
 claude mcp add wbbot -- wbbot-mcp
 ```
 
-31 tools. Every drawing tool validates against the safe area, returns a
+33 tools. Every drawing tool validates against the safe area, returns a
 duration estimate, and accepts `preview_only` so the model can check its work
 before any ink lands.
 
