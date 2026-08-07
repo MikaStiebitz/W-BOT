@@ -101,14 +101,22 @@ def _axis_block(steps_per_mm: float, max_rate: float, accel: float,
     }
 
 
-def _stepper_motor(step_pin: str, direction_pin: str, disable_pin: str,
+def _stepper_motor(step_pin: str, direction_pin: str,
                    invert_direction: bool) -> dict:
+    """One stepstick motor block.
+
+    Deliberately **no** ``disable_pin``: the DLC32 wires both drivers to a
+    single enable line, which is declared once as
+    ``axes.shared_stepper_disable_pin``. Naming the same pin again here makes
+    FluidNC reject the whole file with "pin is already used", and the board
+    then falls back to its built-in defaults — which look like the config
+    loaded but move the machine with the wrong kinematics.
+    """
     return {
         "stepstick": {
             "step_pin": step_pin,
             "direction_pin": (direction_pin + ":low") if invert_direction
                              else direction_pin,
-            "disable_pin": disable_pin,
         }
     }
 
@@ -174,14 +182,14 @@ def _generate_37(cfg: MachineConfig) -> dict:
                 **_axis_block(drive.steps_per_mm_left,
                               motion.travel_feed_mm_min,
                               motion.acceleration_mm_s2, max_belt),
-                "motor0": _stepper_motor("I2SO.1", "I2SO.2", "I2SO.0",
+                "motor0": _stepper_motor("I2SO.1", "I2SO.2",
                                          drive.invert_left),
             },
             "y": {
                 **_axis_block(drive.steps_per_mm_right,
                               motion.travel_feed_mm_min,
                               motion.acceleration_mm_s2, max_belt),
-                "motor0": _stepper_motor("I2SO.5", "I2SO.6", "I2SO.0",
+                "motor0": _stepper_motor("I2SO.5", "I2SO.6",
                                          drive.invert_right),
             },
             "z": {

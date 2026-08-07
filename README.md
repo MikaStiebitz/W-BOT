@@ -86,6 +86,8 @@ Whether to correct for it is decided by the calibration measurement, not by the
 theory: the solver fits both models and keeps the one with the lower residual.
 See [DECISIONS.md](DECISIONS.md) §D-002 and §D-004.
 
+For wiring and first power-up, see **[HARDWARE.md](HARDWARE.md)**.
+
 ### Safe area
 
 Three constraints, all from the physics:
