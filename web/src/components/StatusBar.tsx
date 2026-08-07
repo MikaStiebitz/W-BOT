@@ -23,7 +23,8 @@ const STATE_LABEL: Record<string, string> = {
 };
 
 export function StatusBar() {
-  const { status, config, connected, error, busy, run, setError } = useStore();
+  const { status, config, connected, error, busy, run, setError, ams } = useStore();
+  const activeSlot = ams[status?.color ?? 0];
   const progress = status?.progress;
   const running = status?.state === "running";
   const paused = status?.state === "paused";
@@ -32,6 +33,9 @@ export function StatusBar() {
   return (
     <header className="statusbar">
       <div className="statusbar-main">
+        <span className="brand" aria-label="wbbot">
+          <span className="brand-mark" aria-hidden="true">▲</span>WBBOT
+        </span>
         <span className={`pill pill-${status?.state ?? "disconnected"}`}>
           {STATE_LABEL[status?.state ?? "disconnected"] ?? status?.state}
         </span>
@@ -52,10 +56,11 @@ export function StatusBar() {
         </span>
 
         <span className="stat">
-          <b>Farbe</b>
+          <b>Marker</b>
           <span className="swatch"
-                style={{ background: config?.colors[status?.color ?? 0]?.hex ?? "#111" }} />
-          {config?.colors[status?.color ?? 0]?.name ?? "–"}
+                style={{ background: activeSlot?.hex
+                  ?? config?.colors[status?.color ?? 0]?.hex ?? "#111" }} />
+          {activeSlot?.name ?? config?.colors[status?.color ?? 0]?.name ?? "–"}
         </span>
 
         {progress && progress.lines_total > 0 && (

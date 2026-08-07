@@ -380,3 +380,75 @@ explicit threshold. A lens cap should not read as "the board is empty".
    Only then decide whether to enable pre-compensation.
 4. **Tune the servos** before the first real drawing: the pen must touch, not
    press.
+
+---
+
+## D-023 — The AMS magazine owns the runtime marker truth
+
+`machine.yaml` keeps build-time defaults; `wbbot/ams.py` owns what is loaded
+*right now* and persists it to `config/ams.yaml`. Everything downstream reads
+from the magazine: colour separation targets the slot colours, previews render
+with them, the MCP board info reports them, and the UI edits them.
+
+A **disabled slot is an empty bay**: separation runs onto the remaining
+markers only (via `slot_indices`, which tags layers with real revolver
+positions), and selecting the bay is refused. The last enabled slot cannot be
+disabled — a plotter with zero markers is not a state worth representing.
+
+Cluster→marker assignment gained a `chroma_weight` (the API uses 1.4): the
+a/b channels weigh more than lightness, so "nearest marker" prefers matching
+the hue — red ink onto the red pen even when a blue happens to be closer in
+brightness.
+
+## D-024 — Live drawing is an asynchronous stroke queue
+
+The original cursor-follow mode tied the pen to the mouse, so you could only
+draw as fast as the machine moves. The sketch queue (`live/sketch.py`)
+decouples them: strokes are captured in the browser at full speed — each with
+its own marker colour — queued, and a worker draws them in FIFO order,
+rotating the revolver between strokes when the colour changes. You can sketch
+a whole picture ahead; the plotter catches up on its own time.
+
+Two decisions worth recording:
+
+* **"done" means ink, not acknowledged.** The streamer's acks only say the
+  planner accepted the lines; the gondola is still moving. The worker waits
+  for the controller to go idle before marking a stroke done, so the UI's
+  "solid = already drawn" is actually true, and an alarm mid-stroke is
+  attributed to the stroke that caused it.
+* **Clear drops only what is still queued.** The stroke being drawn finishes —
+  interrupting it mid-line would leave a worse mark than completing it.
+
+The cursor-follow session remains available over the API; the UI uses the
+queue.
+
+## D-025 — Corner calibration: four corners, anchors only
+
+The quick alternative to the measured pattern: jog the gondola until the pen
+tip sits exactly on each physical board corner (the UI provides a jog pad,
+arrow keys and step sizes; corner mode uses a margin-0 safe area because the
+corners sit inside the normal 10 mm margin), record what the machine
+*believes* its position is, and fit from the four discrepancies.
+
+Four corners give eight residuals, so only the **anchor positions** are
+fitted; steps/mm, belt zero and pen offset are frozen — with four points they
+are degenerate with the anchors and would soak up the signal (the pen offset
+folds into the anchors, which is acceptable for a quick calibration). The
+result carries an explicit warning saying exactly that, and the measured
+pattern remains the full 10-parameter fit.
+
+Verified in tests with a closed-form inverse: for a machine with shifted
+anchors, the position the firmware believes when the pen is at corner ``C`` is
+``naive_forward(true_inverse(C))`` — the solver recovers the true anchors from
+those four points to better than 0.5 mm.
+
+## D-026 — Palette layers are filled regions, not edge maps
+
+A palette layer *is* a region of one colour, and its mask is that region —
+so the pipeline outlines the mask directly (`trace_filled_regions`) and
+hatch-fills the interior at a fixed pitch, instead of running Canny over a
+flat area. A red disc comes out as a red disc rather than a thin red ring.
+`fill_regions: false` restores outlines only.
+
+Also new: `WBBOT_SIM_TIMESCALE` speeds the API server's simulator up for
+development (60 = sixty times real time). It has no effect on real transports.

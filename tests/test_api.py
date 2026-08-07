@@ -325,3 +325,53 @@ async def test_hub_drops_frames_for_a_slow_client_instead_of_blocking():
 async def test_hub_broadcast_with_no_clients_is_a_noop():
     from wbbot.api.ws import Hub
     Hub().broadcast("status", {"x": 1})
+
+
+# ----------------------------------------------------------------------
+# corner calibration
+# ----------------------------------------------------------------------
+
+def test_corner_calibration_flow_over_the_api(client):
+    state = client.post("/api/calibration/corners/begin").json()
+    assert state["step"] == "corners"
+    targets = state["corners"]["targets"]
+    assert len(targets) == 4
+    assert state["corners"]["labels"] == [
+        "oben links", "oben rechts", "unten rechts", "unten links"]
+
+    for index, (x, y) in enumerate(targets):
+        move = client.post("/api/calibration/corners/move",
+                           json={"x": x, "y": y})
+        assert move.status_code == 200, move.text
+        record = client.post("/api/calibration/corners/record",
+                             json={"index": index})
+        assert record.status_code == 200, record.text
+    assert record.json()["corners"]["missing"] == []
+
+    solved = client.post("/api/calibration/corners/solve").json()
+    assert solved["meets_target"]
+    # A perfect (simulated) machine must come back essentially unchanged.
+    assert solved["result"]["mean_error_mm"] < 0.05
+    assert abs(solved["result"]["params"]["ax_l"] - (-100.0)) < 0.5
+
+
+def test_corner_move_can_reach_the_physical_corners(client):
+    """(0,0) sits inside the normal safe-area margin; corner mode allows it."""
+    client.post("/api/calibration/corners/begin")
+    assert client.post("/api/calibration/corners/move",
+                       json={"x": 0, "y": 0}).status_code == 200
+    assert client.post("/api/calibration/corners/move",
+                       json={"x": 1500, "y": 1000}).status_code == 200
+
+
+def test_corner_move_still_refuses_the_truly_unreachable(client):
+    client.post("/api/calibration/corners/begin")
+    response = client.post("/api/calibration/corners/move",
+                           json={"x": -400, "y": 500})
+    assert response.status_code == 400
+    assert "not reachable" in response.json()["detail"]
+
+
+def test_corner_solve_without_records_is_a_400(client):
+    client.post("/api/calibration/corners/begin")
+    assert client.post("/api/calibration/corners/solve").status_code == 400

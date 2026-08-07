@@ -10,19 +10,35 @@ import type { Point } from "../types";
  * thousands of polylines and the browser would collapse trying to lay out an
  * SVG element for each. Redraws are driven by requestAnimationFrame so a
  * 12 Hz status feed and a 60 Hz mouse never queue up behind each other.
+ *
+ * In sketch mode the stroke being drawn lives in a ref, not in state — the
+ * rAF loop reads it directly, so a fast mouse never forces React renders.
  */
 export function BoardView() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 900, height: 600 });
-  const cursorRef = useRef<Point | null>(null);
-  const drawingRef = useRef(false);
+  const localStrokeRef = useRef<Point[] | null>(null);
+  const pendingLocalRef = useRef<{ points: Point[]; color: number }[]>([]);
   const frameRef = useRef(0);
 
   const {
     config, status, safeArea, heatmap, showHeatmap, showSafeArea, showTravel,
-    plannedPaths, drawnStrokes, mode, live, liveActive,
+    plannedPaths, mode, ams, sketchActive, sketchColor, sketchStrokes,
   } = useStore();
+
+  // A queued echo from the server replaces the oldest optimistic local copy —
+  // count *new* stroke ids, not arbitrary status changes, or the optimistic
+  // stroke would vanish before its echo arrives.
+  const knownStrokeCountRef = useRef(0);
+  useEffect(() => {
+    const count = Object.keys(sketchStrokes).length;
+    const added = count - knownStrokeCountRef.current;
+    knownStrokeCountRef.current = count;
+    for (let i = 0; i < added && pendingLocalRef.current.length; i++) {
+      pendingLocalRef.current.shift();
+    }
+  }, [sketchStrokes]);
 
   // -- responsive sizing -------------------------------------------------
   useEffect(() => {
@@ -80,6 +96,29 @@ export function BoardView() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
+    const slotHex = (index: number) =>
+      ams[index]?.hex ?? config?.colors[index]?.hex ?? "#111";
+
+    const drawPolyline = (points: Point[], stroke: string, width: number,
+                          alpha = 1, dash: number[] = []) => {
+      if (points.length < 2) return;
+      const { toPx } = transform();
+      ctx.strokeStyle = stroke;
+      ctx.globalAlpha = alpha;
+      ctx.lineWidth = width;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.setLineDash(dash);
+      ctx.beginPath();
+      points.forEach(([x, y], index) => {
+        const [px, py] = toPx(x, y);
+        index === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+    };
+
     const render = () => {
       const dpr = window.devicePixelRatio || 1;
       if (canvas.width !== Math.round(size.width * dpr)) {
@@ -90,13 +129,16 @@ export function BoardView() {
       ctx.clearRect(0, 0, size.width, size.height);
 
       const { scale, toPx } = transform();
-      const colors = config?.colors.map((c) => c.hex) ?? ["#111", "#d33", "#15c"];
+      const strokePx = Math.max((config?.marker_line_width_mm ?? 2) * scale, 0.9);
 
       // board
       const [bx, by] = toPx(0, boardHeight);
       ctx.fillStyle = "#ffffff";
+      ctx.shadowColor = "rgba(15, 30, 60, 0.12)";
+      ctx.shadowBlur = 14;
       ctx.fillRect(bx, by, boardWidth * scale, boardHeight * scale);
-      ctx.strokeStyle = "#8a94a6";
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = "#c3ccd9";
       ctx.lineWidth = 1.5;
       ctx.strokeRect(bx, by, boardWidth * scale, boardHeight * scale);
 
@@ -113,7 +155,6 @@ export function BoardView() {
             if (!feasible) {
               ctx.fillStyle = "rgba(220, 40, 40, 0.28)";
             } else {
-              // Green = accurate and well tensioned, amber = getting worse.
               const bad = Math.min(Math.max((amp - 1) / 2.5, 0), 1);
               const slack = Math.min(Math.max((0.9 - tension) / 0.9, 0), 1);
               const severity = Math.max(bad, slack * 0.7);
@@ -142,85 +183,49 @@ export function BoardView() {
         ctx.setLineDash([]);
       }
 
-      // planned paths
+      // planned paths (image mode / calibration pattern)
       if (plannedPaths.length) {
-        const strokeWidth = Math.max((config?.marker_line_width_mm ?? 2) * scale, 0.8);
         let previousEnd: Point | null = null;
         for (const path of plannedPaths) {
           if (path.points.length < 2) continue;
           if (showTravel && previousEnd) {
-            ctx.strokeStyle = "rgba(120, 140, 170, 0.35)";
-            ctx.lineWidth = 0.7;
-            ctx.setLineDash([3, 4]);
-            ctx.beginPath();
-            ctx.moveTo(...toPx(previousEnd[0], previousEnd[1]));
-            ctx.lineTo(...toPx(path.points[0][0], path.points[0][1]));
-            ctx.stroke();
-            ctx.setLineDash([]);
+            drawPolyline([previousEnd, path.points[0]],
+                         "rgba(120, 140, 170, 0.4)", 0.7, 1, [3, 4]);
           }
-          ctx.strokeStyle = colors[path.color] ?? "#111";
-          ctx.globalAlpha = 0.5;
-          ctx.lineWidth = strokeWidth;
-          ctx.lineCap = "round";
-          ctx.lineJoin = "round";
-          ctx.beginPath();
-          path.points.forEach(([x, y], index) => {
-            const [px, py] = toPx(x, y);
-            index === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
-          });
-          if (path.closed) ctx.closePath();
-          ctx.stroke();
-          ctx.globalAlpha = 1;
+          drawPolyline(path.closed
+            ? [...path.points, path.points[0]] : path.points,
+            slotHex(path.color), strokePx, 0.5);
           previousEnd = path.points[path.points.length - 1];
         }
       }
 
-      // strokes already committed to the board
-      for (const stroke of drawnStrokes) {
-        if (stroke.points.length < 2) continue;
-        ctx.strokeStyle = colors[stroke.color] ?? "#111";
-        ctx.lineWidth = Math.max((config?.marker_line_width_mm ?? 2) * scale, 1);
-        ctx.lineCap = "round";
-        ctx.beginPath();
-        stroke.points.forEach(([x, y], index) => {
-          const [px, py] = toPx(x, y);
-          index === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
-        });
-        ctx.stroke();
+      // sketch strokes: queued faint, drawing dashed, done solid
+      for (const stroke of Object.values(sketchStrokes)) {
+        const hex = slotHex(stroke.color);
+        if (stroke.status === "queued") {
+          drawPolyline(stroke.points, hex, strokePx, 0.28);
+        } else if (stroke.status === "drawing") {
+          drawPolyline(stroke.points, hex, strokePx + 1, 0.55, [6, 4]);
+        } else if (stroke.status === "done") {
+          drawPolyline(stroke.points, hex, strokePx, 1);
+        } else {
+          drawPolyline(stroke.points, "#c62828", 1, 0.5, [2, 3]);
+        }
       }
 
-      // live: the queue the machine has not caught up with yet
-      if (live && live.pending.length > 1) {
-        ctx.strokeStyle = "rgba(30, 90, 200, 0.45)";
-        ctx.lineWidth = 2;
-        ctx.setLineDash([4, 4]);
-        ctx.beginPath();
-        live.pending.forEach(([x, y], index) => {
-          const [px, py] = toPx(x, y);
-          index === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
-        });
-        ctx.stroke();
-        ctx.setLineDash([]);
+      // optimistic local strokes not yet echoed by the server
+      for (const local of pendingLocalRef.current) {
+        drawPolyline(local.points, slotHex(local.color), strokePx, 0.28);
+      }
+      // the stroke under the cursor right now
+      if (localStrokeRef.current && localStrokeRef.current.length > 1) {
+        drawPolyline(localStrokeRef.current, slotHex(sketchColor),
+                     strokePx, 0.6);
       }
 
-      // the mouse cursor, so the lag against the gondola is visible
-      if (liveActive && cursorRef.current) {
-        const [px, py] = toPx(cursorRef.current[0], cursorRef.current[1]);
-        ctx.strokeStyle = "rgba(30, 90, 200, 0.85)";
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.arc(px, py, 7, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(px - 11, py); ctx.lineTo(px + 11, py);
-        ctx.moveTo(px, py - 11); ctx.lineTo(px, py + 11);
-        ctx.stroke();
-      }
-
-      // the gondola itself
+      // gondola + belts
       if (status) {
         const [px, py] = toPx(status.position.x, status.position.y);
-        // belts
         if (config) {
           ctx.strokeStyle = "rgba(150, 160, 175, 0.55)";
           ctx.lineWidth = 1;
@@ -237,9 +242,7 @@ export function BoardView() {
           }
         }
         const penDown = status.pen_down;
-        ctx.fillStyle = penDown
-          ? (config?.colors[status.color]?.hex ?? "#111")
-          : "rgba(255,255,255,0.9)";
+        ctx.fillStyle = penDown ? slotHex(status.color) : "rgba(255,255,255,0.92)";
         ctx.strokeStyle = "#1f2937";
         ctx.lineWidth = 2;
         ctx.beginPath();
@@ -251,13 +254,11 @@ export function BoardView() {
       frameRef.current = requestAnimationFrame(render);
     };
 
-    // Paint once synchronously so the board is correct even before the first
-    // animation frame, then keep going with rAF.
     render();
     return () => cancelAnimationFrame(frameRef.current);
   }, [size, transform, config, status, safeArea, heatmap, showHeatmap,
-      showSafeArea, showTravel, plannedPaths, drawnStrokes, live, liveActive,
-      boardWidth, boardHeight]);
+      showSafeArea, showTravel, plannedPaths, sketchStrokes, sketchColor,
+      ams, boardWidth, boardHeight]);
 
   // -- pointer handling --------------------------------------------------
   const toBoard = useCallback((event: React.PointerEvent): Point => {
@@ -265,42 +266,47 @@ export function BoardView() {
     return transform().toMm(event.clientX - rect.left, event.clientY - rect.top);
   }, [transform]);
 
-  const onPointerMove = (event: React.PointerEvent) => {
-    const [x, y] = toBoard(event);
-    cursorRef.current = [x, y];
-    if (liveActive) ws.send("cursor", { x, y });
+  const onPointerDown = (event: React.PointerEvent) => {
+    const point = toBoard(event);
+    if (sketchActive) {
+      (event.target as Element).setPointerCapture(event.pointerId);
+      localStrokeRef.current = [point];
+    } else if (mode === "manual") {
+      void useStore.getState().run(() => api.move(point[0], point[1]));
+    }
   };
 
-  const onPointerDown = (event: React.PointerEvent) => {
-    const [x, y] = toBoard(event);
-    cursorRef.current = [x, y];
-    (event.target as Element).setPointerCapture(event.pointerId);
-    if (liveActive) {
-      drawingRef.current = true;
-      ws.send("cursor", { x, y });
-      ws.send("drawing", { drawing: true });
-    } else if (mode === "manual") {
-      void useStore.getState().run(() => api.move(x, y));
+  const onPointerMove = (event: React.PointerEvent) => {
+    if (!sketchActive || !localStrokeRef.current) return;
+    const point = toBoard(event);
+    const last = localStrokeRef.current[localStrokeRef.current.length - 1];
+    const dx = point[0] - last[0];
+    const dy = point[1] - last[1];
+    if (dx * dx + dy * dy >= 1.0) {          // >= 1 mm of real movement
+      localStrokeRef.current.push(point);
     }
+  };
+
+  const finishStroke = () => {
+    const points = localStrokeRef.current;
+    localStrokeRef.current = null;
+    if (!points || points.length < 2) return;
+    const color = useStore.getState().sketchColor;
+    pendingLocalRef.current.push({ points, color });
+    ws.send("stroke", { points, color });
   };
 
   const onPointerUp = (event: React.PointerEvent) => {
     (event.target as Element).releasePointerCapture?.(event.pointerId);
-    if (liveActive && drawingRef.current) {
-      drawingRef.current = false;
-      ws.send("drawing", { drawing: false });
-    }
+    if (sketchActive) finishStroke();
   };
 
   const onPointerLeave = () => {
-    if (liveActive && drawingRef.current) {
-      drawingRef.current = false;
-      ws.send("drawing", { drawing: false });
-    }
-    cursorRef.current = null;
+    if (sketchActive) finishStroke();
   };
 
-  const cursorStyle = liveActive ? "crosshair" : mode === "manual" ? "pointer" : "default";
+  const cursorStyle = sketchActive ? "crosshair"
+    : mode === "manual" ? "pointer" : "default";
 
   return (
     <div className="board-wrap" ref={wrapRef}>
@@ -330,6 +336,13 @@ export function BoardView() {
           Leerfahrten
         </label>
       </div>
+      {sketchActive && (
+        <div className="board-badge">
+          Vormalen aktiv — Farbe{" "}
+          <span className="swatch"
+                style={{ background: ams[sketchColor]?.hex ?? "#111" }} />
+        </div>
+      )}
     </div>
   );
 }

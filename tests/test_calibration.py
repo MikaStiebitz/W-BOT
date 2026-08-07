@@ -377,3 +377,101 @@ def test_wizard_state_is_json_serialisable(cfg, safe_area):
     wizard.skip_reference()
     wizard.build_pattern(n_x=2, n_y=2)
     json.dumps(wizard.state())
+
+
+# ----------------------------------------------------------------------
+# corner calibration
+# ----------------------------------------------------------------------
+
+def corner_belief(cfg, true_left, true_right, corner):
+    """Where the machine *believes* it is when the pen sits on ``corner``.
+
+    Closed form: the physical belt lengths at the corner come from the true
+    anchors; feeding those lengths through the firmware's nominal geometry
+    gives the position the controller reports.
+    """
+    from wbbot.core.kinematics import NaiveKinematics
+    nominal = NaiveKinematics(cfg.geometry.anchor_left,
+                              cfg.geometry.anchor_right, 0.0)
+    true_kin = NaiveKinematics(true_left, true_right, 0.0)
+    return nominal.forward(true_kin.inverse(corner))
+
+
+def test_corner_walk_recovers_shifted_anchors(cfg, safe_area):
+    """Jog to the four corners of a misbuilt machine; the fit finds it."""
+    true_left = (-104.0, 1346.0)
+    true_right = (1603.0, 1352.5)
+
+    wizard = CalibrationWizard(cfg, safe_area)
+    state = wizard.begin_corners()
+    assert state["step"] == "corners"
+    assert len(state["corners"]["targets"]) == 4
+    assert state["corners"]["labels"][0] == "oben links"
+
+    for i, corner in enumerate(wizard.corner_targets):
+        believed = corner_belief(cfg, true_left, true_right, corner)
+        wizard.record_corner(i, float(believed[0]), float(believed[1]))
+    assert wizard.missing_corners == []
+
+    result = wizard.solve_corners()
+    assert result.mean_error_mm < 0.05, result.report()
+    p = result.params
+    assert p["ax_l"] == pytest.approx(true_left[0], abs=0.5)
+    assert p["ay_l"] == pytest.approx(true_left[1], abs=0.5)
+    assert p["ax_r"] == pytest.approx(true_right[0], abs=0.5)
+    assert p["ay_r"] == pytest.approx(true_right[1], abs=0.5)
+    # The frozen parameters must not have moved.
+    assert p["k_left"] == pytest.approx(1.0, abs=1e-6)
+    assert p["c_left"] == pytest.approx(0.0, abs=1e-6)
+    assert p["dx"] == pytest.approx(0.0, abs=1e-6)
+    assert any("anchor positions only" in w for w in result.warnings)
+
+
+def test_corner_walk_on_a_perfect_machine_changes_nothing(cfg, safe_area):
+    wizard = CalibrationWizard(cfg, safe_area)
+    wizard.begin_corners()
+    for i, corner in enumerate(wizard.corner_targets):
+        wizard.record_corner(i, corner[0], corner[1])
+    result = wizard.solve_corners()
+    assert result.mean_error_mm < 0.01
+    assert result.params["ax_l"] == pytest.approx(
+        cfg.geometry.anchor_left[0], abs=0.2)
+
+
+def test_corner_solve_requires_all_four(cfg, safe_area):
+    wizard = CalibrationWizard(cfg, safe_area)
+    wizard.begin_corners()
+    wizard.record_corner(0, 2.0, 998.0)
+    with pytest.raises(ValueError, match="still missing"):
+        wizard.solve_corners()
+
+
+def test_recording_a_wildly_wrong_corner_is_refused(cfg, safe_area):
+    wizard = CalibrationWizard(cfg, safe_area)
+    wizard.begin_corners()
+    with pytest.raises(ValueError, match="too far"):
+        wizard.record_corner(0, 700.0, 300.0)     # nowhere near top-left
+    with pytest.raises(ValueError, match="out of range"):
+        wizard.record_corner(7, 0.0, 1000.0)
+
+
+def test_recording_before_begin_is_refused(cfg, safe_area):
+    wizard = CalibrationWizard(cfg, safe_area)
+    with pytest.raises(RuntimeError, match="start the corner"):
+        wizard.record_corner(0, 0.0, 1000.0)
+
+
+def test_corner_result_saves_like_any_other(cfg, safe_area, tmp_path):
+    import yaml as yaml_mod
+    wizard = CalibrationWizard(cfg, safe_area,
+                               calibration_path=tmp_path / "calibration.yaml")
+    wizard.begin_corners()
+    for i, corner in enumerate(wizard.corner_targets):
+        believed = corner_belief(cfg, (-103.0, 1348.0), (1602.0, 1351.0), corner)
+        wizard.record_corner(i, float(believed[0]), float(believed[1]))
+    wizard.solve_corners()
+    path = wizard.save()
+    saved = yaml_mod.safe_load(path.read_text(encoding="utf-8"))
+    assert "corner_records" in saved
+    assert len(saved["corner_records"]) == 4
+    assert saved["geometry"]["anchor_left"][0] == pytest.approx(-103.0, abs=0.5)

@@ -25,10 +25,10 @@ rounded rectangle in blue, and the quadratic formula rendered from LaTeX.*
 
 | | |
 |---|---|
-| **Image → drawing** | Six tracing modes: Canny contours, silhouettes, centrelines, hatching, stippling, single-line TSP art |
-| **Multi-colour** | Lab colour separation onto the three loaded markers, never more than 2 revolver changes |
-| **Live drawing** | The mouse steers the gondola in real time; measured latency < 150 ms |
-| **Calibration** | Guided wizard, least-squares fit of 10 machine parameters, residual report |
+| **Image → drawing** | Six tracing modes; palette layers come out as outline + hatch fill in the loaded marker colours |
+| **Multi-colour** | AMS-style marker magazine; Lab separation onto the slots actually loaded, max 2 revolver changes |
+| **Live drawing** | Async sketch queue: draw ahead infinitely, in any marker colour — the plotter catches up on its own |
+| **Calibration** | Corner walk (jog to the four corners, ~2 min) or measured pattern (full 10-parameter fit) |
 | **MCP server** | 33 tools so Claude can plot functions, write text and equations, and — with a camera — see the board and react |
 | **Web UI** | Board view with accuracy heatmap, live preview, progress and ETA |
 
@@ -122,7 +122,7 @@ wbbot/
   mcp/       geometry generators, safe expressions, tool server
   api/       FastAPI + WebSocket
 web/         React + TypeScript + Canvas UI
-tests/       446 tests, all against the simulator
+tests/       505 tests, all against the simulator
 ```
 
 The layered contract:
@@ -223,7 +223,7 @@ sim.mute = True          # accepts bytes, answers nothing — the watchdog's job
 .venv/Scripts/python -m pytest -q
 ```
 
-446 tests, no hardware. Kinematics round-trips are property-based (Hypothesis)
+505 tests, no hardware. Kinematics round-trips are property-based (Hypothesis)
 across the whole board for both models. Streaming, flow control and every
 failure path run against the simulator.
 

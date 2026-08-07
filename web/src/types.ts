@@ -171,3 +171,49 @@ export interface WsFrame {
   payload: Record<string, unknown>;
   t: number;
 }
+
+export interface AmsSlot {
+  index: number;
+  name: string;
+  hex: string;
+  enabled: boolean;
+  rgb: number[];
+}
+
+export interface AmsState {
+  slots: AmsSlot[];
+  enabled: number[];
+  active: number;
+}
+
+export type SketchStrokeStatus = "queued" | "drawing" | "done" | "failed";
+
+export interface SketchStrokeInfo {
+  id: number;
+  color: number;
+  status: SketchStrokeStatus;
+  n_points: number;
+  length_mm: number;
+  error?: string | null;
+  points?: Point[];
+}
+
+export interface SketchStatus {
+  active: boolean;
+  state: string;
+  queued: number;
+  done: number;
+  failed: number;
+  current_id: number | null;
+  total: number;
+  strokes: SketchStrokeInfo[];
+  last_error: string | null;
+  undo_supported: boolean;
+}
+
+export interface CornerState {
+  targets: Point[];
+  labels: string[];
+  recorded: number[];
+  missing: number[];
+}

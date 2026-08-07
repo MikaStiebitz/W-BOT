@@ -24,6 +24,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from ..ams import Ams, AmsError
 from ..calib.wizard import CalibrationWizard
 from ..config import MachineConfig, load_config, save_calibration
 from ..core.gcode import GCodeWriter
@@ -34,6 +35,7 @@ from ..driver.machine import Machine, MachineEvent, MachineState
 from ..driver.simulator import FluidNCSimulator
 from ..driver.transport import SimulatorTransport, make_transport
 from ..live.session import LiveConfig, LiveSession
+from ..live.sketch import SketchSession
 from ..mcp.service import PlotterService
 from .ws import Hub
 
@@ -117,6 +119,22 @@ class ServoRequest(BaseModel):
     test: bool = False
 
 
+class AmsSlotRequest(BaseModel):
+    index: int = Field(ge=0)
+    name: str | None = None
+    hex: str | None = None
+    enabled: bool | None = None
+
+
+class CornerMoveRequest(BaseModel):
+    x: float
+    y: float
+
+
+class CornerRecordRequest(BaseModel):
+    index: int = Field(ge=0, le=3)
+
+
 # ==========================================================================
 # application state
 # ==========================================================================
@@ -129,7 +147,16 @@ class AppState:
         self.simulator: FluidNCSimulator | None = None
         if machine is None:
             if cfg.connection.transport == "simulator":
-                self.simulator = FluidNCSimulator(cfg)
+                # WBBOT_SIM_TIMESCALE speeds the virtual machine up for
+                # development (e.g. 50 = fifty times faster than real time).
+                # It has no effect on a real transport.
+                import os                                   # noqa: PLC0415
+                try:
+                    time_scale = float(os.environ.get("WBBOT_SIM_TIMESCALE", "1"))
+                except ValueError:
+                    time_scale = 1.0
+                self.simulator = FluidNCSimulator(
+                    cfg, time_scale=max(time_scale, 0.01))
                 transport = SimulatorTransport(self.simulator)
             else:
                 transport = make_transport(cfg)
@@ -138,10 +165,16 @@ class AppState:
             self.simulator = machine.simulator
         self.machine = machine
         self.safe_area: SafeArea = machine.safe_area
+        self.ams = Ams(cfg)
         self.hub = Hub()
         self.live: LiveSession | None = None
+        self.sketch: SketchSession | None = None
         self.wizard = CalibrationWizard(cfg, self.safe_area)
-        self.service = PlotterService(machine, default_wait=False)
+        # Corner calibration jogs to the physical board corners, which sit
+        # inside the margin the normal safe area excludes.
+        self.corner_safe_area = SafeArea(cfg.replace(
+            safe_area={"board_margin_mm": 0.0}))
+        self.service = PlotterService(machine, default_wait=False, ams=self.ams)
         self.last_pipeline_result = None
         self.last_toolpath: Toolpath | None = None
         self.machine.add_listener(self._on_machine_event)
@@ -153,10 +186,17 @@ class AppState:
         kind = event.pop("kind", "live")
         self.hub.broadcast(kind, event)
 
+    def _on_sketch_event(self, event: dict) -> None:
+        kind = event.pop("kind", "sketch")
+        self.hub.broadcast(kind, event)
+
     async def shutdown(self) -> None:
         if self.live is not None:
             with contextlib.suppress(Exception):
                 await self.live.stop()
+        if self.sketch is not None:
+            with contextlib.suppress(Exception):
+                await self.sketch.stop()
         with contextlib.suppress(Exception):
             await self.machine.disconnect()
 
@@ -351,6 +391,37 @@ def create_app(cfg: MachineConfig | None = None,
         return m.snapshot()
 
     # ------------------------------------------------------------------
+    # marker magazine (AMS)
+    # ------------------------------------------------------------------
+
+    @app.get("/api/ams")
+    async def ams_get() -> dict:
+        return {**state.ams.to_dict(), "active": state.machine.active_color}
+
+    @app.put("/api/ams/slot")
+    async def ams_set_slot(request: AmsSlotRequest) -> dict:
+        try:
+            state.ams.set_slot(request.index, name=request.name,
+                               hex=request.hex, enabled=request.enabled)
+        except AmsError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        payload = {**state.ams.to_dict(), "active": state.machine.active_color}
+        state.hub.broadcast("ams", payload)
+        return payload
+
+    @app.post("/api/ams/select")
+    async def ams_select(request: ColorRequest,
+                         m: Machine = Depends(machine_or_503)) -> dict:
+        try:
+            state.ams.require_enabled(request.index)
+        except AmsError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        await m.set_color(request.index)
+        payload = {**state.ams.to_dict(), "active": m.active_color}
+        state.hub.broadcast("ams", payload)
+        return payload
+
+    # ------------------------------------------------------------------
     # image pipeline
     # ------------------------------------------------------------------
 
@@ -385,6 +456,14 @@ def create_app(cfg: MachineConfig | None = None,
             params.hatch.max_spacing_px = request.hatch_spacing_max_px
         if request.marker_colors:
             params.colorsep.marker_colors = [tuple(c) for c in request.marker_colors]
+            params.colorsep.slot_indices = list(range(len(request.marker_colors)))
+        else:
+            # The AMS is the truth about what is loaded: separate onto the
+            # enabled slots only, tagged with their real revolver indices.
+            enabled = state.ams.enabled_slots()
+            params.colorsep.marker_colors = [s.rgb for s in enabled]
+            params.colorsep.slot_indices = [s.index for s in enabled]
+            params.colorsep.chroma_weight = 1.4
         return params
 
     @app.post("/api/image/preview")
@@ -407,7 +486,7 @@ def create_app(cfg: MachineConfig | None = None,
             raise HTTPException(400, f"the image could not be processed: {exc}")
         state.last_pipeline_result = result
         state.last_toolpath = result.toolpath
-        return {**result.to_dict(), "preview_svg": result.preview_svg(cfg),
+        return {**result.to_dict(), "preview_svg": result.preview_svg(cfg, colors=state.ams.hex_list()),
                 "paths": _toolpath_json(result.toolpath)}
 
     @app.post("/api/image/process")
@@ -426,7 +505,7 @@ def create_app(cfg: MachineConfig | None = None,
             raise HTTPException(400, f"the image could not be processed: {exc}")
         state.last_pipeline_result = result
         state.last_toolpath = result.toolpath
-        return {**result.to_dict(), "preview_svg": result.preview_svg(cfg),
+        return {**result.to_dict(), "preview_svg": result.preview_svg(cfg, colors=state.ams.hex_list()),
                 "paths": _toolpath_json(result.toolpath)}
 
     @app.post("/api/draw")
@@ -457,6 +536,8 @@ def create_app(cfg: MachineConfig | None = None,
 
     @app.post("/api/live/start")
     async def live_start(m: Machine = Depends(machine_or_503)) -> dict:
+        if state.sketch is not None and state.sketch.active:
+            raise HTTPException(409, "a sketch session is running — stop it first")
         if state.live is not None:
             await state.live.stop()
         session = LiveSession(m, cfg, LiveConfig(), state.safe_area)
@@ -488,6 +569,94 @@ def create_app(cfg: MachineConfig | None = None,
         if state.live is None:
             return {"strokes": []}
         return {"strokes": state.live.strokes_to_json()}
+
+    # ------------------------------------------------------------------
+    # sketch queue (asynchronous live drawing)
+    # ------------------------------------------------------------------
+
+    @app.post("/api/sketch/start")
+    async def sketch_start(m: Machine = Depends(machine_or_503)) -> dict:
+        if state.live is not None:
+            raise HTTPException(409, "the cursor live session is running — "
+                                     "stop it first")
+        if state.sketch is not None:
+            await state.sketch.stop()
+        session = SketchSession(m, cfg, state.safe_area)
+        session.add_listener(state._on_sketch_event)
+        try:
+            await session.start()
+        except Exception as exc:
+            raise HTTPException(409, str(exc)) from exc
+        state.sketch = session
+        return session.snapshot()
+
+    @app.post("/api/sketch/stop")
+    async def sketch_stop() -> dict:
+        if state.sketch is None:
+            raise HTTPException(400, "no sketch session is running")
+        await state.sketch.stop()
+        snapshot = state.sketch.snapshot()
+        state.sketch = None
+        return snapshot
+
+    @app.get("/api/sketch/status")
+    async def sketch_status(include_points: bool = False) -> dict:
+        if state.sketch is None:
+            return {"active": False, "state": "stopped", "queued": 0,
+                    "done": 0, "failed": 0, "current_id": None, "total": 0,
+                    "strokes": [], "last_error": None, "undo_supported": False}
+        return state.sketch.snapshot(include_points=include_points)
+
+    @app.post("/api/sketch/clear")
+    async def sketch_clear() -> dict:
+        if state.sketch is None:
+            raise HTTPException(400, "no sketch session is running")
+        removed = state.sketch.clear()
+        return {"removed": removed, **state.sketch.snapshot()}
+
+    # ------------------------------------------------------------------
+    # corner calibration
+    # ------------------------------------------------------------------
+
+    @app.post("/api/calibration/corners/begin")
+    async def corners_begin() -> dict:
+        return state.wizard.begin_corners()
+
+    @app.post("/api/calibration/corners/move")
+    async def corners_move(request: CornerMoveRequest,
+                           m: Machine = Depends(machine_or_503)) -> dict:
+        reason = state.corner_safe_area.reason((request.x, request.y))
+        if reason is not None:
+            raise HTTPException(400, f"({request.x:.0f}, {request.y:.0f}) mm "
+                                     f"is not reachable: {reason}")
+        px, py = m.writer.map_point((request.x, request.y))
+        await m.driver.send_line(
+            f"G1 X{px:.3f} Y{py:.3f} F{cfg.motion.travel_feed_mm_min:.0f}")
+        return {"target": [request.x, request.y]}
+
+    @app.post("/api/calibration/corners/record")
+    async def corners_record(request: CornerRecordRequest,
+                             m: Machine = Depends(machine_or_503)) -> dict:
+        # The status report lags the commanded position while moving; wait for
+        # the controller to settle so the recorded position is the real one.
+        try:
+            await m.driver.wait_until_idle(timeout=20.0)
+        except Exception as exc:
+            raise HTTPException(409, f"the machine did not settle: {exc}") from exc
+        x, y = m.driver.status.xy
+        try:
+            return state.wizard.record_corner(request.index, x, y)
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/calibration/corners/solve")
+    async def corners_solve() -> dict:
+        try:
+            result = state.wizard.solve_corners()
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"result": result.to_dict(), "report": result.report(),
+                "meets_target": result.max_error_mm < 2.0}
 
     # ------------------------------------------------------------------
     # calibration
@@ -685,9 +854,40 @@ async def _handle_ws_message(state: AppState, websocket: WebSocket,
                 await websocket.send_json({"kind": "error",
                                            "payload": {"message": str(exc)}})
         return
+    if kind == "stroke":
+        # A finished sketch stroke: points in board mm plus a marker slot.
+        if state.sketch is None or not state.sketch.active:
+            await websocket.send_json({
+                "kind": "sketch_ack",
+                "payload": {"ok": False,
+                            "error": "no sketch session is running"}})
+            return
+        color = int(payload.get("color", state.machine.active_color))
+        try:
+            state.ams.require_enabled(color)
+        except AmsError as exc:
+            await websocket.send_json({"kind": "sketch_ack",
+                                       "payload": {"ok": False,
+                                                   "error": str(exc)}})
+            return
+        result = await state.sketch.enqueue(payload.get("points") or [], color)
+        await websocket.send_json({"kind": "sketch_ack", "payload": result})
+        return
+    if kind == "sketch_clear":
+        if state.sketch is not None:
+            state.sketch.clear()
+        return
+    if kind == "sketch_snapshot":
+        if state.sketch is not None:
+            await websocket.send_json({
+                "kind": "sketch_state",
+                "payload": state.sketch.snapshot()})
+        return
     if kind == "estop":
         # Reachable even mid-stream, which is the whole point of a space-bar
         # e-stop: it must not queue behind anything.
+        if state.sketch is not None:
+            state.sketch.clear()
         if state.live is not None:
             await state.live.emergency_stop()
         else:

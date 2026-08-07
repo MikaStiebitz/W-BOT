@@ -57,15 +57,33 @@ class PlotterService:
 
     def __init__(self, machine: Machine, *,
                  default_wait: bool = True,
-                 default_timeout_s: float = 300.0):
+                 default_timeout_s: float = 300.0,
+                 ams=None):
         self.machine = machine
         self.cfg: MachineConfig = machine.cfg
         self.safe_area: SafeArea = machine.safe_area
         self.default_wait = default_wait
         self.default_timeout_s = default_timeout_s
         self.wizard = CalibrationWizard(self.cfg, self.safe_area)
+        if ams is None:
+            try:
+                from ..ams import Ams          # noqa: PLC0415
+                ams = Ams(self.cfg)
+            except Exception:                  # pragma: no cover - defensive
+                ams = None
+        self.ams = ams
         self._camera = None
         self._board_map = None
+
+    def _slot_hex(self, index: int) -> str:
+        if self.ams is not None and 0 <= index < len(self.ams.slots):
+            return self.ams.slots[index].hex
+        return self.cfg.color(index).hex
+
+    def _slot_name(self, index: int) -> str:
+        if self.ams is not None and 0 <= index < len(self.ams.slots):
+            return self.ams.slots[index].name
+        return self.cfg.color(index).name
 
     # ------------------------------------------------------------------
     # shared submission path
@@ -200,7 +218,11 @@ class PlotterService:
             origin="lower-left corner of the drawing area; x right, y up",
             safe_area=summary,
             safe_area_polygon=self.safe_area.polygon_coords(),
-            colors=[{"index": i, "slot": c.slot, "name": c.name, "hex": c.hex}
+            colors=[{"index": i, "slot": c.slot,
+                     "name": self._slot_name(i), "hex": self._slot_hex(i),
+                     "enabled": (self.ams.slots[i].enabled
+                                 if self.ams is not None
+                                 and i < len(self.ams.slots) else True)}
                     for i, c in enumerate(self.cfg.colors)],
             marker_line_width_mm=self.cfg.gondola.marker_line_width_mm,
             travel_feed_mm_min=self.cfg.motion.travel_feed_mm_min,
@@ -544,6 +566,11 @@ class PlotterService:
                                 color_mode=color_mode,    # type: ignore[arg-type]
                                 fit_mode=fit,             # type: ignore[arg-type]
                                 fit_margin_mm=margin_mm)
+        if self.ams is not None:
+            enabled = self.ams.enabled_slots()
+            params.colorsep.marker_colors = [s.rgb for s in enabled]
+            params.colorsep.slot_indices = [s.index for s in enabled]
+            params.colorsep.chroma_weight = 1.4
         try:
             result = run_pipeline(source, self.cfg, params,
                                   safe_area=self.safe_area)

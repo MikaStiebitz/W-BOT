@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { api, ws } from "./api";
+import { AmsPanel } from "./components/AmsPanel";
 import { BoardView } from "./components/BoardView";
 import { StatusBar } from "./components/StatusBar";
 import { CalibrationPanel } from "./components/panels/CalibrationPanel";
@@ -10,14 +11,14 @@ import { useStore } from "./store";
 import type { Mode } from "./types";
 
 const MODES: { value: Mode; label: string }[] = [
-  { value: "image", label: "Bild zeichnen" },
+  { value: "image", label: "Bild" },
   { value: "live", label: "Live malen" },
   { value: "calibrate", label: "Kalibrieren" },
   { value: "manual", label: "Manuell" },
 ];
 
 export default function App() {
-  const { mode, setMode, init, liveActive } = useStore();
+  const { mode, setMode, init, sketchActive } = useStore();
 
   useEffect(() => {
     void init();
@@ -37,12 +38,12 @@ export default function App() {
         return;
       }
       event.preventDefault();
-      if (liveActive) ws.send("estop");
+      if (ws.isOpen) ws.send("estop");
       else void useStore.getState().run(() => api.estop());
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [liveActive]);
+  }, []);
 
   return (
     <div className="app">
@@ -52,14 +53,15 @@ export default function App() {
           <BoardView />
         </section>
         <aside className="side-panel">
-          <nav className="modes" aria-label="Betriebsart">
+          <AmsPanel />
+          <nav className="modes segmented" aria-label="Betriebsart">
             {MODES.map((entry) => (
               <button
                 key={entry.value}
                 className={mode === entry.value ? "active" : ""}
                 onClick={() => setMode(entry.value)}
-                disabled={liveActive && entry.value !== "live"}
-                title={liveActive && entry.value !== "live"
+                disabled={sketchActive && entry.value !== "live"}
+                title={sketchActive && entry.value !== "live"
                   ? "Beende zuerst die Live-Session"
                   : undefined}
               >

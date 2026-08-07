@@ -1,6 +1,6 @@
 import type {
-  BoardConfig, CalibrationState, Heatmap, LiveStatus, LiveStroke,
-  PipelineResult, Status, WsFrame,
+  AmsState, BoardConfig, CalibrationState, CornerState, Heatmap, LiveStatus,
+  LiveStroke, PipelineResult, SketchStatus, Status, WsFrame,
 } from "./types";
 
 const BASE = "";
@@ -80,6 +80,27 @@ export const api = {
   calibSave: () => post<{ saved_to: string; note: string }>("/api/calibration/save"),
   calibServo: (body: { pen_up?: number; pen_down?: number; revolver?: number[]; test?: boolean }) =>
     post<CalibrationState["servo"]>("/api/calibration/servo", body),
+
+  ams: () => request<AmsState>("/api/ams"),
+  amsSetSlot: (body: { index: number; name?: string; hex?: string; enabled?: boolean }) =>
+    request<AmsState>("/api/ams/slot", { method: "PUT", body: JSON.stringify(body) }),
+  amsSelect: (index: number) => post<AmsState>("/api/ams/select", { index }),
+
+  sketchStart: () => post<SketchStatus>("/api/sketch/start"),
+  sketchStop: () => post<SketchStatus>("/api/sketch/stop"),
+  sketchStatus: (includePoints = false) =>
+    request<SketchStatus>(`/api/sketch/status?include_points=${includePoints}`),
+  sketchClear: () => post<SketchStatus & { removed: number[] }>("/api/sketch/clear"),
+
+  cornersBegin: () =>
+    post<CalibrationState & { corners: CornerState }>("/api/calibration/corners/begin"),
+  cornersMove: (x: number, y: number) =>
+    post<{ target: [number, number] }>("/api/calibration/corners/move", { x, y }),
+  cornersRecord: (index: number) =>
+    post<CalibrationState & { corners: CornerState }>("/api/calibration/corners/record", { index }),
+  cornersSolve: () =>
+    post<{ result: Record<string, unknown>; report: string; meets_target: boolean }>(
+      "/api/calibration/corners/solve"),
 };
 
 /**

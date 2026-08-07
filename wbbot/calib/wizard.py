@@ -42,9 +42,14 @@ class WizardStep(str, Enum):
     REFERENCE = "reference"
     PATTERN = "pattern"
     MEASURE = "measure"
+    CORNERS = "corners"
     SOLVE = "solve"
     REVIEW = "review"
     SAVED = "saved"
+
+
+#: Order of the corner walk, matching :attr:`CalibrationWizard.corner_targets`.
+CORNER_LABELS = ("oben links", "oben rechts", "unten rechts", "unten links")
 
 
 @dataclass
@@ -134,6 +139,9 @@ class CalibrationWizard:
         self.result: CalibrationResult | None = None
         self.servo = ServoTuner(cfg)
         self.errors: list[str] = []
+        # -- corner method ---------------------------------------------------
+        self.corner_targets: list[tuple[float, float]] = []
+        self.corner_records: dict[int, CalibrationMeasurement] = {}
 
     # -- step 1 ---------------------------------------------------------
 
@@ -235,6 +243,75 @@ class CalibrationWizard:
         done = {m.index for m in self.measurements}
         return [t.index for t in self.pattern.targets if t.index not in done]
 
+    # -- corner method ---------------------------------------------------
+    #
+    # The quick alternative to the measured pattern: jog the gondola until the
+    # pen tip sits exactly on each board corner, record the position the
+    # machine *believes* it is at, and fit from the difference. Four corners
+    # give eight residuals; only the anchor positions are fitted (the belt
+    # zero and pen offset are frozen — with four points they are degenerate
+    # with the anchors and would soak up the signal).
+
+    def begin_corners(self) -> dict:
+        board = self.cfg.board
+        self.step = WizardStep.CORNERS
+        self.corner_targets = [
+            (0.0, board.height_mm),                 # oben links
+            (board.width_mm, board.height_mm),      # oben rechts
+            (board.width_mm, 0.0),                  # unten rechts
+            (0.0, 0.0),                             # unten links
+        ]
+        self.corner_records = {}
+        self.result = None
+        self.errors = []
+        return self.state()
+
+    def record_corner(self, index: int, machine_x: float,
+                      machine_y: float) -> dict:
+        """Record where the machine believes it is while the pen sits on
+        corner ``index`` (0 = top-left, clockwise)."""
+        if self.step is not WizardStep.CORNERS:
+            raise RuntimeError("start the corner calibration first")
+        if not 0 <= index < len(self.corner_targets):
+            raise ValueError(
+                f"corner index {index} out of range (0..{len(self.corner_targets) - 1})")
+        target = self.corner_targets[index]
+        deviation = float(np.hypot(machine_x - target[0], machine_y - target[1]))
+        if deviation > 250.0:
+            raise ValueError(
+                f"the machine reports ({machine_x:.0f}, {machine_y:.0f}) mm but "
+                f"the corner '{CORNER_LABELS[index]}' is at "
+                f"({target[0]:.0f}, {target[1]:.0f}) — {deviation:.0f} mm apart. "
+                f"That is too far to be a calibration error; is the right "
+                f"corner selected?")
+        self.corner_records[index] = CalibrationMeasurement(
+            commanded=(float(machine_x), float(machine_y)),
+            measured=target, index=index + 1)
+        return self.state()
+
+    @property
+    def missing_corners(self) -> list[int]:
+        return [i for i in range(len(self.corner_targets))
+                if i not in self.corner_records]
+
+    def solve_corners(self, *, model: Literal["naive", "tangent"] = "naive"
+                      ) -> CalibrationResult:
+        if self.missing_corners:
+            names = ", ".join(CORNER_LABELS[i] for i in self.missing_corners)
+            raise ValueError(f"corners still missing: {names}")
+        self.step = WizardStep.SOLVE
+        measurements = [self.corner_records[i]
+                        for i in sorted(self.corner_records)]
+        self.result = solve_calibration(
+            measurements, self.cfg, model=model,
+            fit_scale=False, fit_pen_offset=False, fit_belt_zero=False)
+        self.result.warnings.append(
+            "corner calibration fits the anchor positions only; steps/mm, "
+            "belt zero and pen offset keep their configured values. Run the "
+            "measured pattern for the full fit.")
+        self.step = WizardStep.REVIEW
+        return self.result
+
     # -- step 4 ---------------------------------------------------------
 
     def solve(self, *, model: Literal["naive", "tangent", "auto"] = "auto",
@@ -273,6 +350,14 @@ class CalibrationWizard:
                 "left_mm": self.reference.left_mm,
                 "right_mm": self.reference.right_mm,
             }
+        if self.corner_records:
+            payload["corner_records"] = [
+                {"corner": CORNER_LABELS[i],
+                 "machine": [round(m.commanded[0], 2), round(m.commanded[1], 2)],
+                 "true": [round(m.measured[0], 2), round(m.measured[1], 2)],
+                 "error_mm": round(m.error, 2)}
+                for i, m in sorted(self.corner_records.items())
+            ]
         path = save_calibration(payload, self.calibration_path)
         self.step = WizardStep.SAVED
         log.info("calibration written to %s", path)
@@ -291,6 +376,12 @@ class CalibrationWizard:
     def state(self) -> dict:
         return {
             "step": self.step.value,
+            "corners": {
+                "targets": [[x, y] for x, y in self.corner_targets],
+                "labels": list(CORNER_LABELS[:len(self.corner_targets)]),
+                "recorded": sorted(self.corner_records),
+                "missing": self.missing_corners,
+            },
             "has_reference": self.reference is not None,
             "reference": ({"position": list(self.reference.position),
                            "left_mm": self.reference.left_mm,

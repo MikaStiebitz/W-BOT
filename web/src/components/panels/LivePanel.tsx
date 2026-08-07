@@ -2,115 +2,151 @@ import { useEffect } from "react";
 import { api, ws } from "../../api";
 import { useStore } from "../../store";
 
-export function LivePanel() {
-  const { live, liveActive, config, run, busy, status } = useStore();
+const STATE_LABEL: Record<string, string> = {
+  stopped: "gestoppt",
+  ready: "wartet auf Striche",
+  drawing: "zeichnet nach",
+  error: "Fehler",
+};
 
-  // Keys 1/2/3 change marker mid-session; space is a second e-stop.
+/**
+ * Asynchrones Live-Malen: auf dem Board vormalen, so schnell man will.
+ *
+ * Jeder fertige Strich landet mit seiner Farbe in der Warteschlange; der
+ * Plotter arbeitet sie in Ruhe ab und wechselt zwischen den Strichen selbst
+ * den Marker. Blass = wartet, markiert = wird gerade gezeichnet,
+ * kräftig = ist bereits Tinte.
+ */
+export function LivePanel() {
+  const {
+    ams, sketchActive, sketchColor, sketchStats, sketchStrokes,
+    setSketchColor, clearSketchView, run, busy, status,
+  } = useStore();
+
+  // Keys 1/2/3 pick the marker for the *next* stroke; space is the e-stop.
   useEffect(() => {
-    if (!liveActive) return;
+    if (!sketchActive) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.repeat) return;
-      if (event.code === "Space") {
-        event.preventDefault();
-        ws.send("estop");
-        return;
-      }
       const index = ["Digit1", "Digit2", "Digit3"].indexOf(event.code);
-      if (index >= 0 && index < (config?.colors.length ?? 0)) {
+      if (index >= 0 && index < ams.length && ams[index]?.enabled) {
         event.preventDefault();
-        ws.send("color", { index });
+        setSketchColor(index);
       }
     };
     window.addEventListener("keydown", onKey);
-    const poll = window.setInterval(() => ws.send("live_snapshot"), 250);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.clearInterval(poll);
-    };
-  }, [liveActive, config]);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [sketchActive, ams, setSketchColor]);
 
-  const latencyClass = live?.latency_ok === false ? "bad" : "good";
+  const strokes = Object.values(sketchStrokes);
+  const recent = strokes.slice(-8).reverse();
+
+  const start = () => run(async () => {
+    clearSketchView();
+    return api.sketchStart();
+  });
+
+  const stop = () => run(() => api.sketchStop());
+
+  const clearQueue = () => {
+    ws.send("sketch_clear");
+  };
 
   return (
     <div className="panel">
       <h2>Live malen</h2>
 
       <div className="actions">
-        {!liveActive ? (
-          <button className="primary"
-                  onClick={() => run(() => api.liveStart())}
+        {!sketchActive ? (
+          <button className="primary" onClick={start}
                   disabled={busy || status?.state !== "idle"}>
             Session starten
           </button>
         ) : (
-          <button onClick={() => run(() => api.liveStop())} disabled={busy}>
-            Session beenden
-          </button>
+          <>
+            <button onClick={stop} disabled={busy}>Session beenden</button>
+            <button onClick={clearQueue}
+                    disabled={sketchStats.queued === 0}
+                    title="Wirft alles Wartende weg; der aktuelle Strich wird fertig gezeichnet">
+              Warteschlange leeren ({sketchStats.queued})
+            </button>
+          </>
         )}
       </div>
 
-      {liveActive && (
+      {sketchActive && (
         <>
           <p className="hint">
-            Maus über dem Board bewegen: die Gondel folgt mit angehobenem Stift.
-            Maustaste gedrückt halten: der Stift senkt sich und malt mit.
+            Male auf dem Board vor — so schnell du willst. Jeder Strich landet
+            in der Warteschlange und der Plotter zeichnet asynchron nach.
           </p>
 
-          <div className="report">
-            <dl>
-              <dt>Zustand</dt><dd>{live?.state ?? "–"}</dd>
-              <dt>Stift</dt><dd>{live?.pen_down ? "unten" : "oben"}</dd>
-              <dt>Striche</dt><dd>{live?.n_strokes ?? 0}</dd>
-              <dt>Latenz</dt>
-              <dd className={latencyClass}>
-                {live ? `${live.latency_ms.toFixed(0)} ms` : "–"}
-                {live && !live.latency_ok && " (über Ziel)"}
-              </dd>
-              <dt>Puffer</dt><dd>{live?.queue_depth ?? 0} Blöcke</dd>
-            </dl>
-          </div>
-
           <div className="field">
-            <label>Farbe (Tasten 1 / 2 / 3)</label>
+            <label>Farbe für neue Striche (Tasten 1 / 2 / 3)</label>
             <div className="color-row">
-              {config?.colors.map((color) => (
+              {ams.map((slot) => (
                 <button
-                  key={color.index}
-                  className={`color-chip${live?.color === color.index ? " active" : ""}`}
-                  style={{ background: color.hex }}
-                  onClick={() => ws.send("color", { index: color.index })}
-                  title={color.name}
+                  key={slot.index}
+                  className={`color-chip${sketchColor === slot.index ? " active" : ""}`}
+                  style={{ background: slot.enabled ? slot.hex : "#e5e7eb" }}
+                  onClick={() => slot.enabled && setSketchColor(slot.index)}
+                  disabled={!slot.enabled}
+                  title={slot.enabled ? slot.name : `Slot ${slot.index + 1} ist leer`}
                 >
-                  {color.index + 1}
+                  {slot.index + 1}
                 </button>
               ))}
             </div>
           </div>
 
-          {live?.blocked_reason && (
-            <div className="banner banner-warn">
-              Cursor ausserhalb des Zeichenbereichs — Stift ist oben.
-              <br />{live.blocked_reason}
-            </div>
+          <div className="report">
+            <dl>
+              <dt>Zustand</dt>
+              <dd>{STATE_LABEL[sketchStats.state] ?? sketchStats.state}</dd>
+              <dt>Wartend</dt><dd>{sketchStats.queued}</dd>
+              <dt>Gezeichnet</dt><dd>{sketchStats.done}</dd>
+              {sketchStats.failed > 0 && (
+                <><dt>Fehlgeschlagen</dt>
+                  <dd className="bad">{sketchStats.failed}</dd></>
+              )}
+            </dl>
+          </div>
+
+          {recent.length > 0 && (
+            <ul className="queue-list" aria-label="Letzte Striche">
+              {recent.map((stroke) => (
+                <li key={stroke.id} className={`queue-item ${stroke.status}`}>
+                  <span className="queue-dot"
+                        style={{ background: ams[stroke.color]?.hex ?? "#111" }} />
+                  Strich {stroke.id}
+                  <span className="queue-status">
+                    {stroke.status === "queued" && "wartet"}
+                    {stroke.status === "drawing" && "zeichnet…"}
+                    {stroke.status === "done" && "fertig"}
+                    {stroke.status === "failed" && "fehlgeschlagen"}
+                  </span>
+                </li>
+              ))}
+            </ul>
           )}
 
           <div className="banner banner-info">
-            <b>Kein Undo.</b> Was gezeichnet ist, steht auf dem Board. Die
-            Software kann Striche nicht zurücknehmen — nur der Schwamm kann das.
+            <b>Kein Undo.</b> Wartende Striche lassen sich verwerfen —
+            was gezeichnet ist, steht auf dem Board.
           </div>
 
           <p className="hint">
-            <b>Leertaste</b> löst jederzeit den Not-Halt aus. Die blasse blaue
-            Linie zeigt, was noch abgearbeitet wird: der Plotter ist langsamer
-            als die Maus.
+            <b>Leertaste</b> löst jederzeit den Not-Halt aus und leert die
+            Warteschlange.
           </p>
         </>
       )}
 
-      {!liveActive && (
+      {!sketchActive && (
         <p className="muted">
-          Im Live-Modus steuert der Mauszeiger die Gondel in Echtzeit.
-          Die Maschine muss dafür im Zustand „Bereit“ sein.
+          Im Live-Modus malst du auf dem Board vor und der Plotter zeichnet
+          asynchron nach — auch mit verschiedenen Farben pro Strich. Die
+          Maschine muss dafür im Zustand „Bereit“ sein.
         </p>
       )}
     </div>

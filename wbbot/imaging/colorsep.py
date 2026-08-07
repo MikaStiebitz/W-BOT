@@ -57,9 +57,17 @@ def rgb_to_lab(rgb: Sequence[int]) -> np.ndarray:
 @dataclass
 class ColorSepParams:
     mode: ColorSepMode = "tonal"
-    #: sRGB of the markers physically loaded, slot 1..n.
+    #: sRGB of the markers physically loaded, in magazine order.
     marker_colors: Sequence[Sequence[int]] = field(
         default_factory=lambda: [(17, 17, 17), (211, 47, 47), (21, 101, 192)])
+    #: Revolver slot index for each entry of ``marker_colors``. Lets the AMS
+    #: pass only its *enabled* slots: two markers loaded in bays 0 and 2 give
+    #: ``marker_colors=[rgb0, rgb2], slot_indices=[0, 2]`` and the layers come
+    #: back tagged with the real revolver positions.
+    slot_indices: Sequence[int] | None = None
+    #: Weight of the chroma (a, b) channels against lightness when assigning
+    #: clusters to markers. >1 prefers matching the hue over the brightness.
+    chroma_weight: float = 1.0
     #: Explicit cluster -> slot override from the UI (cluster index -> slot).
     slot_override: dict[int, int] = field(default_factory=dict)
     #: Treat near-white as paper and never draw it.
@@ -88,6 +96,22 @@ class ColorSepParams:
         if not 0 <= b < a <= 255:
             raise ImagingError(
                 f"tonal_cuts must satisfy 0 <= dark < light <= 255, got {self.tonal_cuts}")
+        if self.slot_indices is not None:
+            if len(self.slot_indices) != len(self.marker_colors):
+                raise ImagingError(
+                    f"slot_indices ({len(self.slot_indices)}) must match "
+                    f"marker_colors ({len(self.marker_colors)})")
+            if any(int(i) < 0 for i in self.slot_indices):
+                raise ImagingError("slot_indices must be non-negative")
+        if not 0.1 <= self.chroma_weight <= 5.0:
+            raise ImagingError(
+                f"chroma_weight must be 0.1..5, got {self.chroma_weight}")
+
+    def slot_for(self, position: int) -> int:
+        """Map a marker-list position to its physical revolver slot."""
+        if self.slot_indices is not None:
+            return int(self.slot_indices[position])
+        return position
 
 
 @dataclass
@@ -170,8 +194,14 @@ def _separate_palette(img_bgr: np.ndarray,
     marker_lab = np.array([rgb_to_lab(c) for c in params.marker_colors],
                           dtype=np.float32)
     # Assign clusters to markers greedily by Lab distance, one marker each,
-    # so two clusters never collapse onto the same pen.
-    cost = np.linalg.norm(centers[:, None, :] - marker_lab[None, :, :], axis=2)
+    # so two clusters never collapse onto the same pen. chroma_weight scales
+    # the a/b channels: >1 prefers hue matches over brightness matches, which
+    # is usually what "put the red ink on the red pen" means.
+    channel_scale = np.array([1.0, params.chroma_weight, params.chroma_weight],
+                             dtype=np.float32)
+    cost = np.linalg.norm(
+        (centers[:, None, :] - marker_lab[None, :, :]) * channel_scale[None, None, :],
+        axis=2)
     assignment: dict[int, int] = {}
     taken: set[int] = set()
     for cluster in np.argsort(cost.min(axis=1)):
@@ -189,14 +219,15 @@ def _separate_palette(img_bgr: np.ndarray,
     layers: list[ColorLayer] = []
     preview = np.full_like(img_bgr, 255)
     for cluster in range(k):
-        slot = assignment.get(cluster, cluster % n_slots)
+        position = assignment.get(cluster, cluster % n_slots)
         sel = ink_idx[labels == cluster]
         mask = np.zeros(h * w, dtype=np.uint8)
         mask[sel] = 255
         mask = _despeckle(mask.reshape(h, w), params.min_region_px)
-        rgb = tuple(int(v) for v in params.marker_colors[slot])
+        rgb = tuple(int(v) for v in params.marker_colors[position])
         preview[mask > 0] = (rgb[2], rgb[1], rgb[0])
-        layers.append(ColorLayer(slot=slot, mask=mask, rgb=rgb,
+        layers.append(ColorLayer(slot=params.slot_for(position), mask=mask,
+                                 rgb=rgb,
                                  pixel_count=int((mask > 0).sum()),
                                  role="outline", density=1.0))
 
@@ -228,10 +259,11 @@ def _separate_tonal(img_bgr: np.ndarray,
     ][:max(n_slots, 1)]
 
     layers: list[ColorLayer] = []
-    for slot, mask, role, density in specs:
+    for position, mask, role, density in specs:
         mask = _despeckle(mask, params.min_region_px)
-        rgb = tuple(int(v) for v in params.marker_colors[slot])
-        layers.append(ColorLayer(slot=slot, mask=mask, rgb=rgb,
+        rgb = tuple(int(v) for v in params.marker_colors[position])
+        layers.append(ColorLayer(slot=params.slot_for(position), mask=mask,
+                                 rgb=rgb,
                                  pixel_count=int((mask > 0).sum()),
                                  role=role, density=density))
 
@@ -248,7 +280,7 @@ def _separate_single(img_bgr: np.ndarray,
                       params.min_region_px)
     rgb = tuple(int(v) for v in params.marker_colors[0])
     return ColorSeparation(
-        [ColorLayer(slot=0, mask=mask, rgb=rgb,
+        [ColorLayer(slot=params.slot_for(0), mask=mask, rgb=rgb,
                     pixel_count=int((mask > 0).sum()), role="outline")],
         "single")
 

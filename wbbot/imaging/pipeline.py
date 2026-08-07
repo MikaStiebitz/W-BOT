@@ -70,6 +70,12 @@ class PipelineParams:
     #: Explicit revolver order; ``None`` keeps the separation's own order.
     color_order: Sequence[int] | None = None
 
+    #: In palette mode, draw each colour region as its outline plus a hatch
+    #: fill, so a red disc comes out as a red disc rather than a red ring.
+    fill_regions: bool = True
+    #: Hatch pitch of the region fill, in source-image pixels.
+    fill_spacing_px: float = 7.0
+
     # -- placement ------------------------------------------------------
     fit_mode: Literal["contain", "fill", "none"] = "contain"
     fit_margin_mm: float = 15.0
@@ -96,6 +102,8 @@ class PipelineParams:
             raise ImagingError(f"unknown fit_mode {self.fit_mode!r}")
         if self.max_paths < 1:
             raise ImagingError("max_paths must be >= 1")
+        if self.fill_spacing_px < 1.0:
+            raise ImagingError("fill_spacing_px must be >= 1")
         self.preprocess.validate()
         self.colorsep.validate()
 
@@ -114,11 +122,14 @@ class PipelineResult:
     elapsed_s: float = 0.0
     warnings: list[str] = field(default_factory=list)
 
-    def preview_svg(self, cfg: MachineConfig, stroke_width_mm: float | None = None
-                    ) -> str:
-        colors = [c.hex for c in cfg.colors]
+    def preview_svg(self, cfg: MachineConfig,
+                    stroke_width_mm: float | None = None,
+                    colors: Sequence[str] | None = None) -> str:
+        """SVG preview. ``colors`` (hex per revolver slot) lets the caller
+        render with the AMS magazine's actual marker colours."""
+        palette = list(colors) if colors else [c.hex for c in cfg.colors]
         return self.drawing.to_svg(
-            cfg.board.width_mm, cfg.board.height_mm, colors=colors,
+            cfg.board.width_mm, cfg.board.height_mm, colors=palette,
             stroke_width_mm=stroke_width_mm or cfg.gondola.marker_line_width_mm)
 
     def to_dict(self) -> dict:
@@ -139,7 +150,7 @@ class PipelineResult:
 
 def _trace_layer(image_bgr: np.ndarray, mask: np.ndarray | None,
                  params: PipelineParams, role: str,
-                 density: float) -> list[Polyline]:
+                 density: float, sep_mode: str = "single") -> list[Polyline]:
     """Run the configured tracer over one colour layer."""
     mode = params.trace_mode
     working = image_bgr
@@ -149,6 +160,33 @@ def _trace_layer(image_bgr: np.ndarray, mask: np.ndarray | None,
         white = np.full_like(image_bgr, 255)
         m3 = mask[:, :, None] > 0
         working = np.where(m3, image_bgr, white)
+
+    # Palette layers are *regions* of one colour, and the mask already is that
+    # region — outline the mask directly and optionally hatch-fill it, instead
+    # of running an edge detector over a flat area (which only ever finds the
+    # border anyway, and noisily). This is what makes a red disc come out as
+    # a red disc rather than a thin red ring.
+    if (sep_mode == "palette" and mask is not None
+            and mode in ("contours", "bitmap")):
+        from .tracing import trace_filled_regions   # noqa: PLC0415
+        out: list[Polyline] = []
+        for pts, closed in trace_filled_regions(
+                mask, min_points=params.bitmap.min_points,
+                min_area_px=params.bitmap.min_area_px,
+                include_holes=True):
+            pl = Polyline(pts, closed=closed).simplify(
+                params.bitmap.simplify_px).dedupe()
+            if len(pl) >= 3:
+                out.append(pl)
+        if params.fill_regions:
+            spacing = max(params.fill_spacing_px, 1.0)
+            fill = HatchParams(angle_deg=45.0,
+                               min_spacing_px=spacing,
+                               max_spacing_px=spacing,
+                               white_threshold=250,
+                               min_run_px=3.0)
+            out.extend(hatch(image_bgr, fill, mask=mask))
+        return out
 
     if role == "shade" and mode in ("contours", "bitmap", "centerline"):
         # A "shade" layer has no meaningful outline — hatch it instead.
@@ -225,8 +263,13 @@ def run_pipeline(source: str | Path | bytes | np.ndarray,
     # -- 2. colour separation ------------------------------------------
     sep_params = params.colorsep
     sep_params.mode = params.color_mode
-    if not sep_params.marker_colors or len(sep_params.marker_colors) != cfg.n_colors:
+    if not sep_params.marker_colors:
         sep_params.marker_colors = [c.rgb for c in cfg.colors]
+    if sep_params.slot_indices is not None \
+            and any(int(i) >= cfg.n_colors for i in sep_params.slot_indices):
+        raise ImagingError(
+            f"slot_indices {list(sep_params.slot_indices)} reference a slot "
+            f"this machine does not have (0..{cfg.n_colors - 1})")
     separation = separate(conditioned, sep_params)
     if not separation.layers:
         warnings.extend(separation.notes)
@@ -242,7 +285,8 @@ def run_pipeline(source: str | Path | bytes | np.ndarray,
     total_paths = 0
     for layer in separation.layers:
         mask = layer.mask if separation.mode != "single" else None
-        paths = _trace_layer(conditioned, mask, params, layer.role, layer.density)
+        paths = _trace_layer(conditioned, mask, params, layer.role,
+                             layer.density, sep_mode=separation.mode)
         paths = _pixels_to_board(paths, h)
         if total_paths + len(paths) > params.max_paths:
             keep = max(params.max_paths - total_paths, 0)

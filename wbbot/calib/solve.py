@@ -274,6 +274,7 @@ def solve_calibration(measurements: Sequence[CalibrationMeasurement],
                       reference: BeltReference | None = None,
                       fit_pen_offset: bool = True,
                       fit_scale: bool = True,
+                      fit_belt_zero: bool = True,
                       max_anchor_shift_mm: float = 150.0) -> CalibrationResult:
     """Fit the machine parameters. Returns the better of the two belt models."""
     measurements = list(measurements)
@@ -304,6 +305,11 @@ def solve_calibration(measurements: Sequence[CalibrationMeasurement],
     if not fit_scale:
         lo[4] = lo[5] = 1.0 - 1e-9
         hi[4] = hi[5] = 1.0 + 1e-9
+    if not fit_belt_zero:
+        # The corner method has too few points to separate the belt zero from
+        # the anchor positions; freezing it keeps the fit well-determined.
+        lo[6] = lo[7] = -1e-9
+        hi[6] = hi[7] = 1e-9
     if not fit_pen_offset:
         lo[8] = lo[9] = -1e-9
         hi[8] = hi[9] = 1e-9
