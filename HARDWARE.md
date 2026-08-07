@@ -18,12 +18,13 @@ MG90S-Servos.
                   ┌────┴─────────────────────────────────┐
                   │        MKS DLC32 V2.1 (ESP32)        │
                   │                                      │
-   Motor LINKS ───┤ X-Treibersockel   TMC2209            │
-   Motor RECHTS ──┤ Y-Treibersockel   TMC2209            │
-                  │ Z-Treibersockel   ── leer ──         │
+   Motor LINKS ───┤ X-Motor    (Treibersockel X, TMC2209)│
+   Motor RECHTS ──┤ Y1-Motor   (Treibersockel Y, TMC2209)│
+                  │ Y2-Motor   ── leer ──                │
+                  │ Z-Motor    ── leer, kein Treiber ──  │
                   │                                      │
-   Servo B ───────┤ EXP1  gpio.25   (Stift heben/senken) │
-   Servo A ───────┤ TTL   gpio.32   (Farbrevolver)       │
+   Servo A ───────┤ TTL-Klemme      gpio.32  (Revolver)  │
+   Servo B ───────┤ Touch-screen    gpio.25  (Stift)     │
                   │                                      │
    PC ────────────┤ USB (CH340, 115200)                  │
    WLAN ──────────┤ HTTP 80 · WebSocket 81 · Telnet 23   │
@@ -74,8 +75,13 @@ eingeschaltetem Board abgezogen wird.
 1. **Orientierung** — der `EN`-Pin des Moduls muss auf die `EN`-Markierung des
    Sockels. Verkehrt herum stirbt der Treiber beim Einschalten. Beide Treiber
    zeigen in dieselbe Richtung.
-2. **Microstepping auf 1/16.** Über die Jumper unter dem Sockel (MS1/MS2). Beim
-   TMC2209 ist die Tabelle *nicht* die vom TMC2208:
+2. **Nur X und Y bestücken.** Der Z-Sockel bleibt leer — der Stift hängt an
+   einem Servo. Ein dritter Treiber dort schadet nicht, wird aber nie
+   angesteuert und heizt nur.
+
+3. **Microstepping auf 1/16** — über die **DIP-Schalter** neben jedem Sockel
+   (`ON | 1 2 3`), nicht über Jumper. Beim TMC2209 ist die Tabelle *nicht* die
+   vom TMC2208:
 
    | MS2 | MS1 | Schritte |
    |---|---|---|
@@ -84,12 +90,18 @@ eingeschaltetem Board abgezogen wird.
    | H | L | 1/64 |
    | **H** | **H** | **1/16 ← das hier** |
 
-   Ohne Jumper bekommst du 1/8 und damit den **halben Weg** — `steps_per_mm`
-   in `config/machine.yaml` steht auf 40, was 1/16 voraussetzt.
+   **Welcher DIP-Schalter auf MS1 bzw. MS2 geht und ob `ON` high oder low
+   bedeutet, steht nicht auf dem Board** — das ist boardspezifisch und gehört
+   zu den Dingen, die du messen musst statt zu raten. Der definitive Test
+   steht unten unter [„Microstepping verifizieren"](#microstepping-verifizieren).
 
-   *Prüfen ohne Messen:* die Kalibrierung fittet einen Skalierungsfaktor `k`
-   pro Seite und begrenzt ihn auf 0,90–1,10. Läuft `k` gegen die Grenze oder
-   konvergiert der Fit nicht, ist fast immer das Microstepping falsch.
+   Falsches Microstepping heißt: der halbe (1/8) oder doppelte (1/32) Weg.
+   `steps_per_mm` in `config/machine.yaml` steht auf 40 und setzt 1/16 voraus.
+
+   *Fällt auch später noch auf:* die Kalibrierung fittet einen
+   Skalierungsfaktor `k` pro Seite und begrenzt ihn auf 0,90–1,10. Läuft `k`
+   gegen die Grenze oder konvergiert der Fit nicht, ist es fast immer das
+   Microstepping.
 3. **Vref ≈ 0,85 V** (aus deiner Spezifikation) am Trimmer gegen GND messen —
    **mit anliegenden 24 V**, Motor angeschlossen, aber in Ruhe. Über USB
    allein liegt keine Motorspannung an, die Messung wäre wertlos. Nicht am
@@ -119,8 +131,16 @@ drive:
 
 Das erzeugt `direction_pin: I2SO.2:low` in der Firmware-Config.
 
-Der **Z-Sockel bleibt leer** — der Stift hängt an einem Servo, nicht an einem
-Schrittmotor.
+**Welche Motorbuchse:** die Platine hat vier Motoranschlüsse, aber nur drei
+Treibersockel — `Y1-Motor` und `Y2-Motor` hängen beide am Y-Treiber (für
+Maschinen mit zwei Portalmotoren). Für den V-Plotter:
+
+| Motor | Buchse | Treibersockel |
+|---|---|---|
+| links | `X-Motor` | X |
+| rechts | `Y1-Motor` | Y |
+| — | `Y2-Motor` | bleibt frei |
+| — | `Z-Motor` | bleibt frei |
 
 ---
 
@@ -128,14 +148,71 @@ Schrittmotor.
 
 | Servo | Funktion | Pin | Steckplatz |
 |---|---|---|---|
-| **B** | Stift: `Z0` = unten, `Z20` = oben | `gpio.25` | EXP1 (LCD_CS) |
-| **A** | Revolver: `A30` / `A90` / `A150` = Farbe 1 / 2 / 3 | `gpio.32` | TTL/Laser-Klemme |
+| **A** | Revolver: `A30` / `A90` / `A150` = Farbe 1 / 2 / 3 | `gpio.32` | **TTL-Klemme** (oben rechts, `S-TTL-Vin`) |
+| **B** | Stift: `Z0` = unten, `Z20` = oben | `gpio.25` | **Touch-screen-Header** (rechte Kante) |
 
 Beide Pins sind auf dem ESP32 vollwertige Ausgänge (ein Test hält fest, dass
 hier nie GPIO 34–39 landen — die sind eingangsseitig und ein Servo daran wäre
 lautlos tot).
 
-**EXP1 belegt den Display-Anschluss.** Solange Servo B dort steckt, kein LCD.
+### Es gibt kein „EXP1" auf diesem Board
+
+`EXP1` ist RAMPS-/SKR-Nomenklatur. Die DLC32 V2.1 hat stattdessen die beiden
+Header an der rechten Kante, auf dem Board als **`Touch screen`** beschriftet —
+dort liegen die Display-Signale, und damit auch `LCD_CS` = `gpio.25`.
+
+Solange Servo B dort hängt, ist kein Display anschließbar.
+
+**Welcher physische Pin des Headers `gpio.25` führt, lässt sich dem Aufdruck
+nicht entnehmen.** Zwei Wege:
+
+* Pinout/Schaltplan der DLC32 V2.1 bei Makerbase nachschlagen, oder
+* [ausmessen](#gpio25-am-touch-screen-header-finden) — dauert zwei Minuten und
+  ist zuverlässiger als eine Tabelle für die falsche Boardrevision.
+
+Der Pin ist ohnehin **eine Zeile in `config/machine.yaml`**:
+
+```yaml
+servo:
+  pen:
+    output_pin: gpio.25      # was du findest, kommt hier rein
+```
+
+Findest du einen bequemeren freien Ausgang (der `BEEPER`- oder
+`SPINDLE`-Anschluss wären Kandidaten), trag ihn dort ein und erzeuge die
+FluidNC-Config neu. Ein Test prüft, dass kein eingangsseitiger Pin durchrutscht.
+
+### gpio.25 am Touch-screen-Header finden
+
+Ohne Oszilloskop, nur mit einem Multimeter im Gleichspannungsbereich:
+
+1. Servos abziehen, Board über USB versorgen, Config aufgespielt.
+2. `G1 Z0 F3000` senden (Stift unten = 1 ms Puls bei 50 Hz = 5 % Tastgrad).
+3. Reihum die Pins des Touch-screen-Headers gegen GND messen. Der gesuchte
+   Pin steht bei etwa **0,17 V**.
+4. `G1 Z20 F3000` senden (2 ms = 10 %). Derselbe Pin springt auf etwa
+   **0,33 V**. Alle anderen bleiben, wo sie waren.
+
+Der Sprung von ~0,17 auf ~0,33 V ist eindeutig — ein Multimeter mittelt das
+PWM-Signal, und nur dieser eine Pin ändert sich mit dem Kommando.
+
+**Nicht ins Blaue stecken:** vertauschtes 5 V und GND kostet den Servo, und
+auf dem Display-Header liegen 3,3-V-Logiksignale, die eine Fehlbeschaltung
+übelnehmen.
+
+### Microstepping verifizieren
+
+Definitiv, weil er die Kinematik umgeht:
+
+1. Riemen ab. Ein Stück Klebeband als Marke auf ein Riemenrad.
+2. In `config/fluidnc/config.yaml` den ganzen `kinematics:`-Block auskommentieren
+   (dann ist X eine direkte Riemenachse) und hochladen.
+3. `$J=G91 X80 F500` senden.
+4. Das Rad muss sich **genau einmal** drehen — 40 Zähne × 2 mm = 80 mm Riemen
+   pro Umdrehung.
+
+Eine halbe Umdrehung → 1/8. Zwei → 1/32. Danach `kinematics:` wieder
+einkommentieren und erneut hochladen.
 
 Jeder Servo: Signal an den Pin, 5 V und GND wie in Abschnitt 1. Die
 Steckerbelegung der TTL-Klemme steht auf dem Board — vor dem Anstecken
