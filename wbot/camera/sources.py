@@ -49,9 +49,15 @@ class Source:
         return self
 
     def stop(self) -> None:
+        """Stop grabbing. The capture object is released by the grabber thread itself: releasing it from here
+        while the thread is still inside a (slow) DirectShow open/read crashes the process."""
         self._stop.set()
-        if self._thread and self._thread is not threading.current_thread():
-            self._thread.join(timeout=3.0)
+        t = self._thread
+        if t and t is not threading.current_thread():
+            t.join(timeout=15.0)
+            if t.is_alive():
+                log.warning("camera thread did not stop in time; it releases the device when its call returns")
+                return
         self._release()
 
     def _release(self) -> None:

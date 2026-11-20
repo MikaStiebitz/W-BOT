@@ -6,6 +6,7 @@ they were given; mapping to board mm is the caller's job (``geometry.BoardCamera
 from __future__ import annotations
 
 import math
+import threading
 from dataclasses import dataclass
 
 import cv2
@@ -25,19 +26,22 @@ def _dictionary(name: str):
     return cv2.aruco.getPredefinedDictionary(ARUCO_DICTS[name])
 
 
-_DETECTORS: dict[str, object] = {}
+_TLS = threading.local()       # one detector per thread: OpenCV detector objects are not thread-safe
 
 
 def detect_markers(img: np.ndarray, dict_name: str = "4X4_50") -> dict[int, np.ndarray]:
     """{id: corners (4,2) px} in the marker's own order (top-left, top-right, bottom-right, bottom-left
     of the printed marker). Duplicate ids: the larger one wins."""
-    det = _DETECTORS.get(dict_name)
+    dets = getattr(_TLS, "dets", None)
+    if dets is None:
+        dets = _TLS.dets = {}
+    det = dets.get(dict_name)
     if det is None:
         p = cv2.aruco.DetectorParameters()
         p.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
         p.adaptiveThreshWinSizeMax = 53
         det = cv2.aruco.ArucoDetector(_dictionary(dict_name), p)
-        _DETECTORS[dict_name] = det
+        dets[dict_name] = det
     corners, ids, _ = det.detectMarkers(gray(img))
     out: dict[int, np.ndarray] = {}
     if ids is None:
