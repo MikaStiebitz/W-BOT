@@ -20,6 +20,9 @@ import cv2
 import numpy as np
 
 log = logging.getLogger(__name__)
+# DirectShow (and some virtual-camera drivers loaded into it) crash the process when devices are
+# opened / released from several threads at once: every device open, probe and release takes this lock.
+DEVICE_LOCK = threading.RLock()
 
 
 @dataclass
@@ -163,6 +166,14 @@ class DeviceSource(_CaptureSource):
         self.index, self.want = int(index), (int(width), int(height), int(fps))
 
     def _open(self):
+        with DEVICE_LOCK:
+            return self._open_locked()
+
+    def _release(self) -> None:
+        with DEVICE_LOCK:
+            super()._release()
+
+    def _open_locked(self):
         last = "unknown"
         for be in _backends():
             cap = cv2.VideoCapture(self.index, be)
@@ -238,25 +249,50 @@ class StillSource(Source):
             self._stop.wait(0.2)
 
 
-def probe_devices(max_index: int = 6, thumb_w: int = 240) -> list[dict]:
-    """Try indices 0..max_index-1. Returns [{index, size, thumb (JPEG bytes)}] of devices that deliver
-    a picture (the thumbnail lets the user recognise e.g. the OBS Virtual Camera)."""
+def _thumb(img: np.ndarray, thumb_w: int) -> bytes:
+    k = thumb_w / img.shape[1]
+    th = cv2.resize(img, (thumb_w, max(1, int(img.shape[0] * k))), interpolation=cv2.INTER_AREA)
+    ok, jpg = cv2.imencode(".jpg", th, [cv2.IMWRITE_JPEG_QUALITY, 70])
+    return jpg.tobytes() if ok else b""
+
+
+def looks_blank(img: np.ndarray) -> bool:
+    """All black or one flat colour: a virtual camera without a source (e.g. NVIDIA Broadcast)."""
+    return float(img.mean()) < 8.0 or float(img.std()) < 3.0
+
+
+def probe_devices(max_index: int = 6, thumb_w: int = 240, in_use: dict[int, np.ndarray] | None = None) -> list[dict]:
+    """Try indices 0..max_index-1. Returns [{index, size, backend, blank, thumb (JPEG bytes)}] of devices that
+    deliver a picture. ``in_use``: index -> latest frame of a device that is already open (not reopened)."""
     out = []
     for i in range(max_index):
-        for be in _backends():
-            cap = cv2.VideoCapture(i, be)
-            try:
-                if not cap.isOpened():
-                    continue
-                ok, img = cap.read()
-                if not ok or img is None:
-                    continue
-                k = thumb_w / img.shape[1]
-                th = cv2.resize(img, (thumb_w, max(1, int(img.shape[0] * k))), interpolation=cv2.INTER_AREA)
-                ok2, jpg = cv2.imencode(".jpg", th, [cv2.IMWRITE_JPEG_QUALITY, 70])
-                out.append({"index": i, "size": [int(img.shape[1]), int(img.shape[0])],
-                            "backend": cap.getBackendName(), "thumb": jpg.tobytes() if ok2 else b""})
-                break
-            finally:
-                cap.release()
+        if in_use and i in in_use:
+            img = in_use[i]
+            out.append({"index": i, "size": [int(img.shape[1]), int(img.shape[0])], "backend": "in use",
+                        "blank": looks_blank(img), "thumb": _thumb(img, thumb_w)})
+            continue
+        with DEVICE_LOCK:
+            out += _probe_one(i, thumb_w)
+    return out
+
+
+def _probe_one(i: int, thumb_w: int) -> list[dict]:
+    out = []
+    for be in _backends():
+        cap = cv2.VideoCapture(i, be)
+        try:
+            if not cap.isOpened():
+                continue
+            ok, img = cap.read()
+            if not ok or img is None:
+                continue
+            for _ in range(3):                      # first frames of some webcams are black
+                ok3, nxt = cap.read()
+                if ok3 and nxt is not None:
+                    img = nxt
+            out.append({"index": i, "size": [int(img.shape[1]), int(img.shape[0])], "backend": cap.getBackendName(),
+                        "blank": looks_blank(img), "thumb": _thumb(img, thumb_w)})
+            break
+        finally:
+            cap.release()
     return out

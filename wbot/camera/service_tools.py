@@ -103,11 +103,17 @@ class ToolsMixin:
         return self.info()
 
     # ------------------------------------------------------------------ one click
-    def auto_setup(self) -> dict:
+    def auto_setup(self, pick_camera: bool = True) -> dict:
         """One click: find the board and align to it, then find the motors and measure the anchors.
         The board alignment is applied (it only concerns the camera); the anchors are returned for
         confirmation, because they change the drawing geometry (apply with POST /api/camera/anchors)."""
-        out: dict = {"board": None, "motors": None, "errors": []}
+        out: dict = {"board": None, "motors": None, "camera": None, "errors": []}
+        if pick_camera:
+            try:
+                out["camera"] = self.pick_webcam()
+            except MachineError as exc:
+                out["errors"].append(exc.message)
+                return out
         try:
             sug = self.suggest_board()
             res = self.set_correspondences(sug["image_points"], sug["board_points"], "auto", tuple(sug["image_size"]))

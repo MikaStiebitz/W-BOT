@@ -8,7 +8,7 @@
     POST   /api/camera/calibrate {image_points, board_points, method?} -> {rms_px, rms_mm, warnings, coverage}
     POST   /api/camera/calibrate/markers    -> same + {markers, missing}
     DELETE /api/camera/calibrate            -> info
-    POST   /api/camera/auto-setup           -> {board (applied), motors (measured, not applied), errors}
+    POST   /api/camera/auto-setup?pick_camera=1 -> {camera, board (applied), motors (measured, not applied), errors}
     GET    /api/camera/motors/suggest       -> {image_points, board_points}  (motor bodies, not applied)
     GET    /api/drawing-area/suggest        -> {rect, margins} largest usable area for the configured anchors
     POST   /api/camera/anchors {left:[u,v], right:[u,v], z_mm?, apply?} -> measured anchors vs config (+ config)
@@ -99,7 +99,7 @@ def register_camera_routes(app: FastAPI, m, svc: CameraService) -> None:
     @app.get("/api/camera/devices")
     async def cam_devices(max_index: int = 6):
         from .camera.sources import probe_devices
-        devs = await run(probe_devices, max(1, min(int(max_index), 10)))
+        devs = await run(probe_devices, max(1, min(int(max_index), 10)), 240, svc.devices_in_use())
         return [{**{k: v for k, v in d.items() if k != "thumb"},
                  "thumb": "data:image/jpeg;base64," + base64.b64encode(d["thumb"]).decode()} for d in devs]
 
@@ -128,8 +128,8 @@ def register_camera_routes(app: FastAPI, m, svc: CameraService) -> None:
         return await run(svc.clear_calibration)
 
     @app.post("/api/camera/auto-setup")
-    async def cam_auto_setup():
-        return await run(svc.auto_setup)
+    async def cam_auto_setup(pick_camera: int = 1):
+        return await run(svc.auto_setup, bool(pick_camera))
 
     @app.get("/api/drawing-area/suggest")
     async def drawing_area():

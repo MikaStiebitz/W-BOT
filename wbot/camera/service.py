@@ -175,6 +175,33 @@ class CameraService(ToolsMixin, TrackingMixin, GuardMixin):
             self.source = StillSource(image).start()
             self._start_tracking()
 
+    def devices_in_use(self) -> dict[int, np.ndarray]:
+        """index -> latest frame of the open webcam (a probe must not open it a second time)."""
+        src = self.source
+        f = src.latest() if isinstance(src, DeviceSource) else None
+        return {src.index: f.image} if f is not None else {}
+
+    def pick_webcam(self, timeout: float = 20.0) -> dict:
+        """Use the open camera if it delivers a real picture, else the first webcam that does (virtual
+        cameras without a source deliver black and are skipped)."""
+        from .sources import looks_blank, probe_devices
+        src = self.source
+        f = src.latest() if src is not None else None
+        if f is not None and not looks_blank(f.image):
+            return {"index": getattr(src, "index", None), "kind": src.kind, "changed": False}
+        devs = [d for d in probe_devices(6, 120, self.devices_in_use()) if not d["blank"]]
+        if not devs:
+            raise MachineError("No webcam delivers a picture. Plugged in? Lens cap off?", "no_camera", 409)
+        idx = devs[0]["index"]
+        self.configure({"source": {"kind": "device", "index": idx}})
+        t_end = time.time() + timeout
+        while time.time() < t_end:
+            s2 = self.source
+            if s2 is not None and s2.latest() is not None:
+                return {"index": idx, "kind": "device", "changed": True}
+            time.sleep(0.2)
+        raise MachineError(f"Webcam {idx} does not deliver a picture.", "no_frame", 503)
+
     def _close_source(self) -> None:
         self._track_stop.set()
         if self._track_thread and self._track_thread is not threading.current_thread():
@@ -303,7 +330,7 @@ class CameraService(ToolsMixin, TrackingMixin, GuardMixin):
         q = found[0] if found is not None else detect.detect_board(img)
         b = self.m.cfg.board
         if q is None:
-            raise MachineError("The board could not be found reliably. Please set the corners by hand.", "not_found", 422)
+            raise MachineError(_board_hint(img), "not_found", 422)
         return {"image_points": q.tolist(),
                 "board_points": [[0.0, b.height_mm], [b.width_mm, b.height_mm], [b.width_mm, 0.0], [0.0, 0.0]],
                 "image_size": [int(img.shape[1]), int(img.shape[0])]}
@@ -379,3 +406,19 @@ class CameraService(ToolsMixin, TrackingMixin, GuardMixin):
                "watch": self.watch_state, "presence": self.presence.state, "queued": self._queued is not None,
                "coverage": g.coverage((0.0, 0.0, self.m.cfg.board.width_mm, self.m.cfg.board.height_mm)) if g else []}
         return out
+
+
+def _board_hint(img: np.ndarray) -> str:
+    """Why the board was not found, in words a user can act on."""
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    mean, sat = float(g.mean()), float((g > 250).mean())
+    if mean < 8 or float(g.std()) < 3:
+        why = "the picture is black or empty (wrong camera? lens cap?)"
+    elif mean < 45:
+        why = "the picture is too dark"
+    elif sat > 0.25:
+        why = "the picture is overexposed (bright light or a window behind the board?)"
+    else:
+        why = "no closed board frame was found: all four edges and corners must be in view and not covered"
+    return f"Board not found: {why}. You can also mark the four corners by hand."
+

@@ -35,9 +35,10 @@ export function mountCamera(root) {
   devBtn.addEventListener('click', () => run(devBtn, async () => {
     devs.replaceChildren(h('span', { class: 'muted' }, 'Searching, this takes a few seconds ...'));
     const list = await api.cameraDevices();
-    devs.replaceChildren(...(list.length ? list.map((d) => h('button', { class: 'cam-dev', type: 'button', 'aria-pressed': String(cur().source?.kind === 'device' && cur().source?.index === d.index),
+    devs.replaceChildren(...(list.length ? list.map((d) => h('button', { class: 'cam-dev', type: 'button', dataset: { index: String(d.index) },
       onClick: () => run(devBtn, () => setSource({ kind: 'device', index: d.index })) },
-    h('img', { src: d.thumb, alt: `Preview of device ${d.index}` }), h('b', null, `Device ${d.index}`), h('span', { class: 'muted' }, `${d.size[0]} × ${d.size[1]}`)))
+    h('img', { src: d.thumb, alt: `Preview of device ${d.index}` }), h('b', null, `Device ${d.index}`),
+    h('span', { class: 'muted' }, d.blank ? 'no picture (virtual camera?)' : `${d.size[0]} × ${d.size[1]}`)))
       : [h('span', { class: 'muted' }, 'No webcam found. Plugged in? Then search again.')]));
   }));
   const status = h('div', { class: 'muted mono', role: 'status', style: { fontSize: '13px' } });
@@ -117,6 +118,7 @@ export function mountCamera(root) {
       if (document.activeElement !== url) url.value = s.source.url ?? '';
     }
     const k = s?.source?.kind ?? 'none';
+    for (const b of devs.querySelectorAll('.cam-dev')) b.setAttribute('aria-pressed', String(k === 'device' && Number(b.dataset.index) === s?.source?.index));
     devRow.hidden = k !== 'device'; devs.hidden = k !== 'device'; urlRow.hidden = k !== 'url';
     status.textContent = !src ? 'No camera active.' : src.error ? src.error
       : src.size ? `${src.size[0]} × ${src.size[1]} px, ${fmt(src.fps, 1)} fps` : 'Waiting for the first picture ...';
