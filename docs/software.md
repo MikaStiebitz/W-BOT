@@ -77,7 +77,7 @@ The fake board binds `127.0.0.1`; use `--bind 0.0.0.0` only on purpose.
 
 ## Controlling it with AI (MCP)
 
-An AI (Claude Code, Claude Desktop, any MCP client) can **draw, show, and operate** the plotter through an MCP server (`wbot/mcp_server.py`) that offers only high-level, safe tools. All motion goes through the same REST/machine layer as the web UI: pen-before-revolver rule, clipping to the usable area, reference requirement, and G-code checks all apply. The AI shares connection and state with the UI (it sees and can stop the same job).
+An AI assistant (any MCP client) can **draw, show, and operate** the plotter through an MCP server (`wbot/mcp_server.py`) that offers only high-level, safe tools. All motion goes through the same REST/machine layer as the web UI: pen-before-revolver rule, clipping to the usable area, reference requirement, and G-code checks all apply. The AI shares connection and state with the UI (it sees and can stop the same job).
 
 **What the AI can do:** `get_status`, `get_board_info` (board, usable area, colours 1–3; coordinates: origin lower left, x right, y up, mm), `list_patterns`, `preview_drawing` (returns a **PNG** of the planned drawing plus the time estimate so the AI sees what it will draw), `draw_pattern`, `draw_strokes`, `draw_text` (stroke font), `draw_shape` / `draw_shapes` (line, polyline, rectangle, circle, ellipse, polygon, arc, optionally hatched), `draw_svg`, `job_status`, `pause_job`, `resume_job`, `cancel_job` (lifts the pen), `emergency_stop`, `pen_up`, `move_to`, `select_color`. Every drawing tool knows `preview_only` (render, nothing moves) and `dry_run` (pen stays up), clips to the usable area with a warning, and does **not block**: it returns a job id and an estimate, and the AI polls `job_status`. A running job is rejected immediately.
 
@@ -85,20 +85,15 @@ An AI (Claude Code, Claude Desktop, any MCP client) can **draw, show, and operat
 
 **Two ways to run it** (one implementation):
 
-1. *Embedded* in the web server at `/mcp` (streamable HTTP):
+1. *Embedded* in the web server at `/mcp` (streamable HTTP). Start `wbot serve`, then register `http://127.0.0.1:8000/mcp` as a streamable-HTTP MCP server in your client:
 
    ```powershell
    .venv\Scripts\python.exe -m wbot serve
-   claude mcp add --transport http wbot http://127.0.0.1:8000/mcp
    ```
 
 2. *Standalone* over stdio (`python -m wbot mcp [--api http://127.0.0.1:8000]`): a small process started by the MCP client that forwards to a **running** `wbot serve` (so UI and AI share one machine). `wbot` is not required to be installed; set `PYTHONPATH` to the repository:
 
-   ```powershell
-   claude mcp add wbot -e PYTHONPATH="<path-to-this-repo>" -- "<path-to-this-repo>\.venv\Scripts\python.exe" -m wbot mcp
-   ```
-
-   Claude Desktop (`claude_desktop_config.json`):
+   Typical client configuration (the JSON format used by most MCP clients):
 
    ```json
    {
@@ -123,7 +118,7 @@ An AI (Claude Code, Claude Desktop, any MCP client) can **draw, show, and operat
 | `max_strokes` / `max_points` | 2000 / 200000 | Per-drawing limits (larger inputs are rejected) |
 | `require_confirm_real_hardware` | `false` | `true`: drawing on real hardware (serial/Wi-Fi) only with `confirm=true` from the AI, i.e. after asking you |
 
-**Security.** The endpoint listens only where the web UI listens (default `127.0.0.1`); Host and Origin headers are checked against DNS rebinding. To expose `/mcp` on the network, set a token first: environment variable `WBOT_MCP_TOKEN` before `wbot serve`, then `/mcp` requires `Authorization: Bearer <token>` (`claude mcp add --transport http wbot http://<host>:8000/mcp --header "Authorization: Bearer <token>"`). The REST API and the web UI themselves still have no login. For the first test with real hardware leave `allow_motion: false` and only look at previews, then set `require_confirm_real_hardware: true` and start with `dry_run`. After an `emergency_stop` a human must check, unlock, and re-confirm the reference. Dependencies: `pip install mcp httpx` (MCP SDK 2.x; included in the `mcp` extra).
+**Security.** The endpoint listens only where the web UI listens (default `127.0.0.1`); Host and Origin headers are checked against DNS rebinding. To expose `/mcp` on the network, set a token first: environment variable `WBOT_MCP_TOKEN` before `wbot serve`, then `/mcp` requires `Authorization: Bearer <token>` (configure your client to send that header). The REST API and the web UI themselves still have no login. For the first test with real hardware leave `allow_motion: false` and only look at previews, then set `require_confirm_real_hardware: true` and start with `dry_run`. After an `emergency_stop` a human must check, unlock, and re-confirm the reference. Dependencies: `pip install mcp httpx` (MCP SDK 2.x; included in the `mcp` extra).
 
 ## Layout
 

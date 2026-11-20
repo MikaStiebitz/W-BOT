@@ -2,6 +2,8 @@
 
 **A V-plotter for whiteboards that changes its own pen colour.** Two stepper motors pull a small gondola over a whiteboard with a single GT2 belt. The gondola carries a three-pen revolver and lifts only the active pen, so it can draw in three colours without a human touching it.
 
+> 🚧 **Early stage, work in progress.** The design and the software are evolving quickly; see [Status](#status-early-days-).
+
 <p align="center">
   <img src="docs/img/hero.gif" alt="Animation of the gondola: write, lift, turn the drum, lower the next pen" width="720">
 </p>
@@ -13,7 +15,7 @@
 - **Three colours, no ramp.** Steel pins glide flat over a park ring and a lifting pad; a crank-and-rod lifter (dead-centre in the "up" position) raises one pen by 5 mm at a time. See [docs/assembly.md](docs/assembly.md).
 - **Accurate drawing.** The host software pre-distorts every point so that FluidNC's naive wall-plotter kinematics follow the real belt geometry (tangent model, belt wrap, tilting gondola). In the simulator the drawn line stays within 0.05 mm of the target.
 - **Web UI, simulator first.** Jog, calibrate, preview, and draw from the browser. It starts in a simulator; real hardware is only opened on request.
-- **Draw with an AI.** An [MCP](https://modelcontextprotocol.io) server lets Claude (or any MCP client) preview and draw shapes, text and SVGs through the same safety layer as the UI.
+- **Draw with an AI.** An [MCP](https://modelcontextprotocol.io) server lets an AI assistant (any MCP client) preview and draw shapes, text and SVGs through the same safety layer as the UI.
 - **Drive it over Wi-Fi.** Telnet or WebSocket to the FluidNC board, with a fake board for testing without hardware.
 - **Cheap, printable, open.** Everything except the fasteners, motors and electronics is 3D printed; CAD (Fusion, STL, 3MF) is in the repo.
 
@@ -56,9 +58,11 @@ Linux/macOS: use `.venv/bin/python` instead. Real hardware, Wi-Fi, calibration, 
 
 `wbbot/`, `web/` and `tests/` are the previous generation of the software and are being phased out.
 
-## Status
+## Status: early days 🚧
 
-The software is complete and tested against the simulator. Gondola V2 and the frame parts are designed and collision-checked; fit tests are printed and the full assembly is being validated on hardware. Expect rough edges and read the safety notes before moving a real machine: there are no end stops, so the allowed area is enforced by the host software only.
+W-BOT is a **work in progress**. The software runs end to end against the simulator, and gondola V2 and the frame parts are designed and collision-checked. Fit tests are printed; the full machine is still being validated on real hardware, so parts, dimensions and docs will change. Issues, ideas and build reports are very welcome.
+
+There are no end stops, and the allowed drawing area is enforced by the host software only. Read the safety notes in [docs/software.md](docs/software.md) before you move a real machine.
 
 ## License
 

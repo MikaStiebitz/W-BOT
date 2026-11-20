@@ -1,6 +1,6 @@
 """MCP layer: safe expression evaluation, plotting primitives, every tool.
 
-Milestone 10 asks that Claude can plot a function and write text; the whole
+Milestone 10 asks that an AI client can plot a function and write text; the whole
 tool surface is exercised against the simulator here.
 """
 
@@ -354,7 +354,7 @@ async def test_write_text_reports_unsupported_characters(service):
 
 
 async def test_plot_function_end_to_end(service, simulator):
-    """Milestone 10: Claude can plot a function."""
+    """Milestone 10: an AI client can plot a function."""
     result = await service.plot_function("sin(x)", x_min=-6.3, x_max=6.3)
     assert result["ok"], result.get("error")
     assert result["completed"]

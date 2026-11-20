@@ -31,7 +31,7 @@ FluidNC rechnet naiv, die Hardware ist tangential + Umschlingung (bis ≈13 mm F
 
 | Modul | Inhalt | Status |
 |---|---|---|
-| `wbot/config.py`, `wbot/servo.py`, `wbot/kinematics.py` | Config (pydantic), Servo-Modell, Kinematik | fertig (Claude-Hauptthread) |
+| `wbot/config.py`, `wbot/servo.py`, `wbot/kinematics.py` | Config (pydantic), Servo-Modell, Kinematik | fertig |
 | `wbot/fluidnc/link.py` (Basisklasse, fertig), `protocol.py`, `serial_link.py`, `client.py` | Zeilenprotokoll, Seriell-Link, Streaming-Client | Agent P |
 | `wbot/sim/emulator.py`, `plant.py` | FluidNC-Emulator (naiv) + physikalische Strecke („Wahrheit“) | Agent S |
 | `wbot/drawing.py`, `patterns.py`, `svgimport.py`, `planner.py` | Zeichnung, Testbilder, SVG, Job-Planung → G-Code | Agent G |

@@ -119,7 +119,7 @@ def test_milestone_6_calibration_improves_a_misbuilt_machine(cfg):
 
 
 # ----------------------------------------------------------------------
-# milestone 10: Claude plots a function and writes the answer
+# milestone 10: an AI client plots a function and writes the answer
 # ----------------------------------------------------------------------
 
 async def test_milestone_10_plot_a_function_and_label_it(machine, simulator):
