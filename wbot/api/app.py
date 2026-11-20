@@ -304,7 +304,11 @@ def create_app(machine: Machine | None = None, *, serve_ui: bool = True) -> Fast
         async def _hide_dev(request: Request, call_next):
             if request.url.path.startswith("/dev/"):       # mock backend sources: never served
                 return JSONResponse({"error": "Nicht gefunden", "code": "not_found"}, status_code=404)
-            return await call_next(request)
+            response = await call_next(request)
+            if not request.url.path.startswith("/api/"):
+                # UI files: always revalidate, so a reload after an update never mixes old and new modules
+                response.headers.setdefault("Cache-Control", "no-cache")
+            return response
 
         app.mount("/", StaticFiles(directory=str(UI_DIR), html=True), name="ui")
     return app
