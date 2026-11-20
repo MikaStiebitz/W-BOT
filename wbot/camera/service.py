@@ -284,8 +284,10 @@ class CameraService:
 
     def suggest_board(self) -> dict:
         """Whiteboard outline found in the image (not applied; the UI shows draggable corners)."""
-        img, _, _ = self.frame()
-        q = detect.detect_board(img)
+        img = self.averaged(3)
+        from .boardfind import find_board
+        found = find_board(img)                     # frame edges (+ corner caps): works on a white wall
+        q = found[0] if found is not None else detect.detect_board(img)
         b = self.m.cfg.board
         if q is None:
             raise MachineError("Die Tafel ließ sich nicht sicher erkennen (z. B. weiße Wand hinter weißer Tafel). "

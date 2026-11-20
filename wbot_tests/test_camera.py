@@ -220,3 +220,18 @@ def test_motors_found_and_anchors_measured():
     finally:
         svc.shutdown()
         m.shutdown()
+
+
+def test_board_found_by_its_frame(simcam):
+    """Frame-edge detector: finds the board outline even though belts and the gondola cross it."""
+    from wbot.camera.boardfind import find_board
+    simcam._ink = None
+    img = simcam.render(cross(400.0, 300.0), (700.0, 450.0))
+    found = find_board(img)
+    assert found is not None
+    corners, score = found
+    # the outer frame is 28 mm outside the board in the sim: corners within ~45 px of the board corners
+    true = simcam.project([(0, 1000), (1500, 1000), (1500, 0), (0, 0)])
+    assert np.max(np.linalg.norm(corners - true, axis=1)) < 45, (corners, true)
+    # a picture without a whole board gives no suggestion instead of a wrong one
+    assert find_board(np.full((1080, 1920, 3), 200, np.uint8)) is None
