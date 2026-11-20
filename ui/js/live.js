@@ -7,6 +7,7 @@ import { store } from './store.js';
 import { api } from './api.js';
 import { caps } from './caps.js';
 import { slider } from './widgets.js';
+import { notice, clearNotice } from './ui.js';
 
 const MIN_STEP_MM = 3;          // sample spacing while drawing
 const MIN_LEN_MM = 3;           // shorter scribbles are ignored
@@ -82,6 +83,8 @@ live.stop = async () => {
 export function liveBlock() {
   const st = store.get('state'), job = store.get('job'), c = caps(st, job);
   if (c.jobActive) return isLiveJob(job) ? '' : 'Another job is running.';
+  const pr = store.get('presence');
+  if (pr?.present && pr?.guard === 'protect') return 'Board blocked: something is in front of it. Waiting …';
   return c.abs;
 }
 async function pump() {
@@ -93,12 +96,14 @@ async function pump() {
   const batch = live.strokes.filter((s) => s.state === 'queued').slice(0, MAX_PER_JOB);
   sending = true;
   try {
-    const j = await api.startJob({ drawing: { name: NAME, strokes: batch.map((s) => ({ color: s.color, points: s.pts })) }, layout: {}, live: true, speed_scale: live.speed, name: NAME });
+    const j = await api.startJobQuiet({ drawing: { name: NAME, strokes: batch.map((s) => ({ color: s.color, points: s.pts })) }, layout: {}, live: true, speed_scale: live.speed, name: NAME });
     for (const s of batch) s.state = 'sent';
     store.set({ job: j });
-  } catch {
+    clearNotice('live');
+  } catch (e) {
     retryAt = Date.now() + 2000;                                         // keep the strokes, try again shortly
     clearTimeout(retryTimer); retryTimer = setTimeout(pump, 2100);
+    if (e?.code !== 'person_present' && e?.code !== 'not_idle') notice('live', e?.message || 'The plotter did not accept the strokes.', 'error');   // no dialog for the camera guard
   } finally { sending = false; touchInk(); }
 }
 store.on(['job', 'state'], () => { pump(); if (live.on) store.touch('live'); });

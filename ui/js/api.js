@@ -96,6 +96,8 @@ export const api = {
       throw e;
     }
   },
+  /** Like startJob, but without dialogs or notices: the caller decides what an error means (live draw). */
+  startJobQuiet: (body) => post('/jobs', body, { quiet: true }),
   job: (o) => get('/job', o),
   importFile: (file, options = {}) => { const f = new FormData(); f.append('file', file); f.append('options', JSON.stringify(options)); return request('POST', '/import', undefined, { form: f }); },
   svg: (file) => { const f = new FormData(); f.append('file', file); return request('POST', '/svg', undefined, { form: f }); },
