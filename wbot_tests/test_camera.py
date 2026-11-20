@@ -10,7 +10,7 @@ from wbot.api.app import create_app
 from wbot.camera import detect
 from wbot.camera.geometry import BoardCamera, CameraGeometryError, distort_px, undistort_px
 from wbot.camera.simcam import SimCamera
-from wbot.config import load_config
+from wbot.config import Config
 from wbot.machine import Machine
 
 MARKERS = [{"id": 0, "x": 50.0, "y": 950.0}, {"id": 1, "x": 1450.0, "y": 950.0},
@@ -28,7 +28,7 @@ def cross(x, y, a=20.0):
 
 @pytest.fixture(scope="module")
 def cfg():
-    return load_config()
+    return Config()
 
 
 @pytest.fixture(scope="module")
@@ -81,7 +81,7 @@ def test_markers_board_and_crosses_on_synthetic_frame(simcam):
     from wbot.camera.boardfind import find_board
     assert find_board(img) is not None
     from wbot.camera.service import CameraService
-    m = Machine(load_config())
+    m = Machine(Config())
     svc = CameraService(m)
     svc.settings["markers"]["board"] = [{**mm, "size_mm": 60.0} for mm in MARKERS]
     svc.use_image(img)
@@ -94,7 +94,7 @@ def test_markers_board_and_crosses_on_synthetic_frame(simcam):
         assert max(errs) < 0.8, errs
         # a cross under the gondola is reported as hidden, not measured
         res2 = measure_crosses(svc, [(900.0, 330.0)], 20.0, frames=1, pen=(900.0, 300.0))
-        assert res2["points"][0]["status"] == "verdeckt"
+        assert res2["points"][0]["status"] == "hidden"
         # gondola marker tracking (offset 0/90 mm, 36 mm in front of the board)
         svc._track_once(0)
         assert svc.track["seen"] and math.dist(svc.track["pen"], (900.0, 300.0)) < 2.5
@@ -106,7 +106,7 @@ def test_markers_board_and_crosses_on_synthetic_frame(simcam):
 # ------------------------------------------------------------------ API + auto calibration on the simulator
 @pytest.fixture()
 def client():
-    m = Machine(load_config())
+    m = Machine(Config())
     app = create_app(m, serve_ui=False)
     with TestClient(app) as c:
         yield c
@@ -146,7 +146,7 @@ def test_camera_api_frames_and_marker_calibration(client):
     assert sug.status_code == 200 and len(sug.json()["image_points"]) == 4
     assert c.post("/api/camera/calibrate", json={"image_points": [[0, 0]], "board_points": [[0, 0]]}).status_code == 400
     svg = c.get("/api/camera/markers.svg")
-    assert svg.status_code == 200 and svg.text.startswith("<svg") and "Gondel-Marker" in svg.text
+    assert svg.status_code == 200 and svg.text.startswith("<svg") and "Gondola marker" in svg.text
     assert c.put("/api/camera", json={"bogus": 1}).status_code == 400
 
 
@@ -181,7 +181,7 @@ def test_tape_calibration_api(client):
     # fake a 0.5 % long left belt: distances grow along the left side (from the model)
     from wbot.calibration import predicted_positions
     st = c.get("/api/state").json()
-    m_cfg = load_config()
+    m_cfg = Config()
     real = predicted_positions(m_cfg, st["reference"]["physical"], st["reference"]["firmware"], list(by.values()),
                                {"belt_scale_left": 1.005})
     rp = dict(zip(by, real))
@@ -198,11 +198,11 @@ def test_motors_found_and_anchors_measured():
     """The camera finds the motors above the board and measures where the anchors really are."""
     from wbot.camera.service import CameraService
     from wbot.config import deep_update
-    real = deep_update(load_config(), {"geometry": {"anchor_left": [260.0, 1078.0], "anchor_right": [825.0, 1086.0]}})
+    real = deep_update(Config(), {"geometry": {"anchor_left": [260.0, 1078.0], "anchor_right": [825.0, 1086.0]}})
     cam = SimCamera(real, seed=5)
     cam.set_markers([{**mm, "size_mm": 60.0} for mm in MARKERS], None)
     img = cam.render((), (600.0, 400.0))
-    m = Machine(load_config())                 # config still believes 47 / 1453
+    m = Machine(Config())                 # config still believes 47 / 1453
     svc = CameraService(m)
     svc.settings["markers"]["board"] = [{**mm, "size_mm": 60.0} for mm in MARKERS]
     svc.use_image(img)
@@ -239,10 +239,10 @@ def test_board_found_by_its_frame(simcam):
 
 def _guard_rig(cam_cfg=None):
     from wbot.camera.service import CameraService
-    m = Machine(load_config())
+    m = Machine(Config())
     svc = CameraService(m)
     svc.settings["markers"]["board"] = [{**mm, "size_mm": 60.0} for mm in MARKERS]
-    cam = SimCamera(cam_cfg or load_config(), seed=11)
+    cam = SimCamera(cam_cfg or Config(), seed=11)
     cam.set_markers([{**mm, "size_mm": 60.0} for mm in MARKERS], None)
     return m, svc, cam
 
@@ -306,7 +306,7 @@ def test_camera_moved_is_followed():
         svc.use_image(img_a)
         svc.calibrate_from_markers()
         assert svc.watch.has_reference
-        moved = SimCamera(load_config(), seed=12, center=(1010.0, 300.0, 2230.0), look_at=(780.0, 500.0, 0.0), roll_deg=3.5)
+        moved = SimCamera(Config(), seed=12, center=(1010.0, 300.0, 2230.0), look_at=(780.0, 500.0, 0.0), roll_deg=3.5)
         moved.set_markers([{**mm, "size_mm": 60.0} for mm in MARKERS], None)
         img_b = moved.render((), None)
         svc._watch_t = 0.0
@@ -335,7 +335,7 @@ def test_one_click_auto_setup():
         # auto alignment uses the outer frame (28 mm outside the board in the sim) and the motor body centre:
         # a few cm off, which is what the drag-to-refine step is for
         assert math.dist(res["motors"]["anchor_left"], m.cfg.geometry.anchor_left) < 70
-        assert m.cfg.geometry.anchor_left == load_config().geometry.anchor_left       # nothing applied
+        assert m.cfg.geometry.anchor_left == Config().geometry.anchor_left       # nothing applied
     finally:
         svc.shutdown()
         m.shutdown()

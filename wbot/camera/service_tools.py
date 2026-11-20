@@ -21,8 +21,8 @@ class ToolsMixin:
         strip = g.rectify(img, rect, s, border=(255, 255, 255), z=z)
         pts = detect.find_motors(strip, s)
         if len(pts) < 2:
-            raise MachineError("Die Motoren wurden nicht sicher gefunden. Bitte die zwei Punkte von Hand auf die "
-                               "Mitten der Riemenscheiben ziehen.", "not_found", 422)
+            raise MachineError("The motors were not found reliably. Please drag the two points onto the "
+                               "pulley centres by hand.", "not_found", 422)
         brd = [[rect[0] + (x + 0.5) / s, rect[3] - (y + 0.5) / s] for x, y in pts]
         return {"image_points": g.to_image(np.asarray(brd), z).tolist(), "board_points": brd}
 
@@ -32,7 +32,7 @@ class ToolsMixin:
         z = float(self.settings["anchor_z_mm"] if z is None else z)
         L, R = g.to_board(np.array([left_px, right_px], float), z)
         if not (np.all(np.isfinite(L)) and np.all(np.isfinite(R))) or L[0] >= R[0]:
-            raise MachineError("Die Punkte ergeben keine gültigen Anker (links muss links von rechts liegen).", "bad_request", 400)
+            raise MachineError("These points give no valid anchors (left must be left of right).", "bad_request", 400)
         geo, cfg = self.m.cfg.geometry, self.m.cfg
         res = max(g.mm_per_px(L), g.mm_per_px(R))
         out = {"anchor_left": [round(float(L[0]), 1), round(float(L[1]), 1)],
@@ -45,9 +45,9 @@ class ToolsMixin:
         dr = float(np.linalg.norm(R - np.asarray(geo.anchor_right)))
         out["deviation_mm"] = [round(dl, 1), round(dr, 1)]
         if max(dl, dr) > 30:
-            out["warnings"].append("Die gemessenen Anker liegen weit neben der Konfiguration. Entweder stehen die Motoren "
-                                   "wirklich woanders (dann übernehmen und den erlaubten Zeichenbereich prüfen) oder die "
-                                   "Tafel-Einmessung bzw. die Punkte stimmen nicht.")
+            out["warnings"].append("The measured anchors are far from the configuration. Either the motors really sit "
+                                   "elsewhere (then apply and check the allowed drawing area) or the board alignment "
+                                   "or the points are off.")
         out["patch"] = {"geometry": {"anchor_left": out["anchor_left"], "anchor_right": out["anchor_right"]},
                         "firmware": {"anchor_left": [float(v) for v in cfg.fw_anchor_left],
                                      "anchor_right": [float(v) for v in cfg.fw_anchor_right]}}
@@ -56,7 +56,7 @@ class ToolsMixin:
     def apply_anchors(self, left_px, right_px, z: float | None = None) -> dict:
         res = self.measure_anchors(left_px, right_px, z)
         res["config"] = self.m.update_config(res["patch"])
-        self.m.log("info", f"Anker per Kamera übernommen: links {res['anchor_left']}, rechts {res['anchor_right']} mm")
+        self.m.log("info", f"Anchors applied from the camera: left {res['anchor_left']}, right {res['anchor_right']} mm")
         return res
 
     # ------------------------------------------------------------------ lens
@@ -64,7 +64,7 @@ class ToolsMixin:
         img, _, _ = self.frame()
         c = detect.find_chessboard(img, (int(cols), int(rows)))
         if c is None:
-            raise MachineError(f"Kein Schachbrett mit {cols} x {rows} inneren Ecken im Bild gefunden.", "not_found", 422)
+            raise MachineError(f"No chessboard with {cols} x {rows} inner corners found in the picture.", "not_found", 422)
         with self._lock:
             self.lens_views.append(c)
             self._lens_pattern = (int(cols), int(rows), (img.shape[1], img.shape[0]))
@@ -74,7 +74,7 @@ class ToolsMixin:
         with self._lock:
             pat = getattr(self, "_lens_pattern", None)
             if pat is None:
-                raise MachineError("Noch keine Schachbrett-Aufnahmen.", "bad_request", 400)
+                raise MachineError("No chessboard shots yet.", "bad_request", 400)
             try:
                 lens = calibrate_lens(self.lens_views, pat[:2], float(square_mm), pat[2])
             except CameraGeometryError as exc:
@@ -82,7 +82,7 @@ class ToolsMixin:
             self.settings["lens"] = lens
             self._save()
             self._rebuild_geometry()
-        return {"lens": lens, "hint": "Danach die Tafel neu einmessen, falls die Entzerrung nicht mehr passt."}
+        return {"lens": lens, "hint": "Align the board again if the picture no longer fits."}
 
     def lens_clear(self) -> dict:
         with self._lock:

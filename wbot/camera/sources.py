@@ -125,7 +125,7 @@ class _CaptureSource(Source):
                 try:
                     self.cap = self._open()
                 except Exception as exc:  # noqa: BLE001
-                    self.cap, self.error = None, f"Kamera nicht verfügbar: {exc}"
+                    self.cap, self.error = None, f"Camera not available: {exc}"
                 if self.cap is None:
                     self._stop.wait(self.reopen_s)
                     continue
@@ -133,7 +133,7 @@ class _CaptureSource(Source):
             if not ok or img is None:
                 fails += 1
                 if fails >= 15:
-                    self.error = "Kamera liefert keine Bilder mehr (abgesteckt, OBS beendet?). Neuer Versuch ..."
+                    self.error = "The camera stopped delivering pictures (unplugged?). Retrying ..."
                     self._release()
                     fails = 0
                     self._stop.wait(self.reopen_s)
@@ -163,7 +163,7 @@ class DeviceSource(_CaptureSource):
         self.index, self.want = int(index), (int(width), int(height), int(fps))
 
     def _open(self):
-        last = "unbekannt"
+        last = "unknown"
         for be in _backends():
             cap = cv2.VideoCapture(self.index, be)
             if not cap.isOpened():
@@ -183,9 +183,9 @@ class DeviceSource(_CaptureSource):
                 log.info("camera %d opened (backend %s) %dx%d", self.index, cap.getBackendName(), img.shape[1], img.shape[0])
                 self._publish(img)
                 return cap
-            last = f"Gerät {self.index} öffnet, liefert aber kein Bild"
+            last = f"device {self.index} opens but delivers no picture"
             cap.release()
-        self.error = f"Kamera {self.index} nicht verfügbar ({last})."
+        self.error = f"Camera {self.index} not available ({last})."
         return None
 
 
@@ -200,7 +200,7 @@ class UrlSource(_CaptureSource):
         cap = cv2.VideoCapture(self.url)
         if not cap.isOpened():
             cap.release()
-            self.error = "Stream nicht erreichbar (Adresse prüfen)."
+            self.error = "Stream not reachable (check the address)."
             return None
         return cap
 
@@ -220,7 +220,7 @@ class SimSource(Source):
                 if img is not None:
                     self._publish(img)
             except Exception as exc:  # noqa: BLE001
-                self.error = f"Simulator-Kamera: {exc}"
+                self.error = f"Simulator camera: {exc}"
                 log.exception("sim camera failed")
             self._stop.wait(max(0.0, self.period - (time.time() - t0)))
 

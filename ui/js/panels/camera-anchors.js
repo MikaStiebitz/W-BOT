@@ -1,4 +1,4 @@
-// Reiter "Kamera": Motoren (Anker) im Bild finden oder setzen, ihre echte Lage messen und in die Konfiguration übernehmen.
+// Camera tab: find or set the motors (anchors) in the picture, measure where they really are and apply it.
 import { h, fmt } from '../util.js';
 import { icon } from '../icons.js';
 import { store } from '../store.js';
@@ -6,17 +6,17 @@ import { api } from '../api.js';
 import { run, toast, confirmDialog, gate } from '../ui.js';
 import { toImage } from '../camera.js';
 
-const LABELS = ['Motor links: Mitte der Riemenscheibe', 'Motor rechts: Mitte der Riemenscheibe'];
+const LABELS = ['Left motor: pulley centre', 'Right motor: pulley centre'];
 const xy = (v) => `${fmt(v[0], 1)} | ${fmt(v[1], 1)}`;
 
 export function mountAnchors(root, sect, p, view) {
   let result = null, editing = false;
-  const findBtn = h('button', { class: 'btn primary', type: 'button' }, icon('target'), 'Motoren suchen');
-  const handBtn = h('button', { class: 'btn', type: 'button' }, 'Von Hand setzen');
-  const measBtn = h('button', { class: 'btn primary', type: 'button', hidden: true }, 'Messen');
-  const cancelBtn = h('button', { class: 'btn', type: 'button', hidden: true }, 'Abbrechen');
-  const applyBtn = h('button', { class: 'btn', type: 'button', hidden: true }, icon('save'), 'In Konfiguration übernehmen');
-  const hint = h('div', { class: 'note', hidden: true }, 'Die zwei Punkte im Livebild auf die Mitten der Riemenscheiben ziehen (beim Ziehen erscheint eine Lupe), dann „Messen“.');
+  const findBtn = h('button', { class: 'btn primary', type: 'button' }, icon('target'), 'Detect motors');
+  const handBtn = h('button', { class: 'btn', type: 'button' }, 'Set by hand');
+  const measBtn = h('button', { class: 'btn primary', type: 'button', hidden: true }, 'Measure');
+  const cancelBtn = h('button', { class: 'btn', type: 'button', hidden: true }, 'Cancel');
+  const applyBtn = h('button', { class: 'btn', type: 'button', hidden: true }, icon('save'), 'Apply to configuration');
+  const hint = h('div', { class: 'note', hidden: true }, 'Drag the two points onto the pulley centres (a magnifier appears while dragging), then measure.');
   const out = h('div', { class: 'stack' });
 
   function startEdit(points) {
@@ -28,13 +28,13 @@ export function mountAnchors(root, sect, p, view) {
 
   findBtn.addEventListener('click', () => run(findBtn, async () => {
     try { const r = await api.cameraMotors(); startEdit(r.image_points); }
-    catch { startEdit(configPoints()); }       // Meldung kam als Toast, weiter von Hand
+    catch { startEdit(configPoints()); }       // the message came as a toast; continue by hand
   }));
   handBtn.addEventListener('click', () => startEdit(configPoints()));
   cancelBtn.addEventListener('click', stopEdit);
   measBtn.addEventListener('click', () => run(measBtn, async () => {
     const pts = view.editPoints();
-    if (!pts || pts.length < 2) { toast('Bitte beide Punkte setzen.', 'error'); return; }
+    if (!pts || pts.length < 2) { toast('Please set both points.', 'error'); return; }
     const [a, b] = pts[0][0] <= pts[1][0] ? pts : [pts[1], pts[0]];
     result = await api.cameraAnchors({ left: a, right: b });
     result.points = [a, b];
@@ -42,11 +42,11 @@ export function mountAnchors(root, sect, p, view) {
   }));
   applyBtn.addEventListener('click', () => run(applyBtn, async () => {
     const r = result;
-    const ok = await confirmDialog({ title: 'Anker übernehmen?', text: `Anker links ${xy(r.config_left)} → ${xy(r.anchor_left)} mm, rechts ${xy(r.config_right)} → ${xy(r.anchor_right)} mm. Alle Zeichnungen werden danach mit dieser Lage vorverzerrt. Die Firmware bleibt unverändert. Danach den erlaubten Zeichenbereich (Einstellungen) prüfen und mit Messkreuzen fein kalibrieren.`, ok: 'Übernehmen' });
+    const ok = await confirmDialog({ title: 'Apply anchors?', text: `Left anchor ${xy(r.config_left)} → ${xy(r.anchor_left)} mm, right ${xy(r.config_right)} → ${xy(r.anchor_right)} mm. All drawings are then corrected for this position; the firmware stays unchanged. Check the allowed drawing area afterwards and fine-tune with the precise calibration.`, ok: 'Apply' });
     if (!ok) return;
     const res = await api.cameraAnchors({ left: r.points[0], right: r.points[1], apply: true });
     if (res.config) store.set({ config: res.config });
-    toast('Anker übernommen und gespeichert.', 'ok');
+    toast('Anchors applied and saved.', 'ok');
     result = { ...res, points: r.points, applied: true };
     stopEdit();
   }));
@@ -64,7 +64,7 @@ export function mountAnchors(root, sect, p, view) {
 
   function paint() {
     const cam = store.get('camera');
-    const why = !cam?.source ? 'Erst eine Kamera wählen.' : !cam?.calibrated ? 'Erst die Tafel einmessen (Abschnitt 3).' : '';
+    const why = !cam?.source ? 'Choose a camera first.' : !cam?.calibrated ? 'Align the board first.' : '';
     gate(findBtn, why); gate(handBtn, why);
     findBtn.hidden = handBtn.hidden = editing;
     measBtn.hidden = cancelBtn.hidden = hint.hidden = !editing;
@@ -74,17 +74,17 @@ export function mountAnchors(root, sect, p, view) {
     if (!r) return;
     const cell = (v, l) => h('div', { class: 'stat' }, h('b', null, v), h('span', null, l));
     out.append(h('div', { class: 'stats' },
-      cell(xy(r.anchor_left), `Anker links (Konfig ${xy(r.config_left)})`),
-      cell(xy(r.anchor_right), `Anker rechts (Konfig ${xy(r.config_right)})`),
-      cell(`${fmt(r.distance_mm, 1)} mm`, `Abstand der Anker (Konfig ${fmt(r.config_distance_mm, 1)})`),
-      cell(`± ${fmt(r.uncertainty_mm, 1)} mm`, 'Messgenauigkeit, grob')));
-    out.append(h('p', { class: 'muted', style: { fontSize: '14px' } }, `Abweichung zur Konfiguration: links ${fmt(r.deviation_mm[0], 1)} mm, rechts ${fmt(r.deviation_mm[1], 1)} mm.`));
+      cell(xy(r.anchor_left), `Left anchor (config ${xy(r.config_left)})`),
+      cell(xy(r.anchor_right), `Right anchor (config ${xy(r.config_right)})`),
+      cell(`${fmt(r.distance_mm, 1)} mm`, `Anchor distance (config ${fmt(r.config_distance_mm, 1)})`),
+      cell(`± ${fmt(r.uncertainty_mm, 1)} mm`, 'Accuracy, roughly')));
+    out.append(h('p', { class: 'muted', style: { fontSize: '14px' } }, `Off from the configuration: left ${fmt(r.deviation_mm[0], 1)} mm, right ${fmt(r.deviation_mm[1], 1)} mm.`));
     for (const w of r.warnings ?? []) out.append(h('div', { class: 'note warn' }, w));
-    if (r.applied) out.append(h('div', { class: 'note ok' }, 'Übernommen. Zum Feinschliff danach die automatische Kalibrierung mit Messkreuzen laufen lassen.'));
+    if (r.applied) out.append(h('div', { class: 'note ok' }, 'Applied. For the last millimetres run the precise calibration below.'));
   }
 
-  root.append(sect('4 Motoren (Anker) messen',
-    p('Wo die Riemenscheiben wirklich sitzen, bestimmt die Genauigkeit am stärksten. Die Kamera misst ihre Lage relativ zur Tafel (mit Korrektur für den Abstand vor der Tafel). Dafür müssen beide Motoren im Bild sein. Das ist eine grobe Messung auf wenige Millimeter, die Feinkalibrierung mit Messkreuzen baut darauf auf.'),
+  root.append(sect('4 Motors',
+    p('Where the pulleys really sit matters most for accuracy. Both motors must be in the picture; the result is good to a few millimetres.'),
     h('div', { class: 'grid2' }, findBtn, handBtn), hint, h('div', { class: 'grid2' }, measBtn, cancelBtn), out, applyBtn));
   store.on('camera', paint, { immediate: true });
 }

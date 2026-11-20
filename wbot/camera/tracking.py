@@ -84,16 +84,16 @@ class TrackingMixin:
         ms, _ = self.m.machine_state()
         if dev > warn and ms == "idle" and time.time() - self._last_warn > 30.0:
             self._last_warn = time.time()
-            self.m.log("warn", f"Kamera: die Gondel steht {dev:.1f} mm neben der Soll-Position "
-                               "(Riemen übersprungen? Referenz falsch? Marker-Versatz einlernen?).")
+            self.m.log("warn", f"Camera: the gondola is {dev:.1f} mm away from where it should be "
+                               "(belt skipped? wrong reference? learn the marker offset?).")
 
     def learn_offset(self) -> dict:
         """Marker-to-pen offset from the current pose (machine idle, reference set)."""
         if self.m.mapping is None:
-            raise MachineError("Erst die Referenz setzen.", "no_reference")
+            raise MachineError("Set the reference first.", "no_reference")
         tr, soll = self.track, self.m.phys_xy()
         if not tr or not tr.get("marker") or time.time() - tr["t"] > 2.0:
-            raise MachineError("Der Gondel-Marker ist gerade nicht zu sehen.", "not_found", 422)
+            raise MachineError("The gondola marker is not visible right now.", "not_found", 422)
         off = [round(tr["marker"][0] - soll[0], 2), round(tr["marker"][1] - soll[1], 2)]
         with self._lock:
             self.settings["markers"]["gondola"]["offset_mm"] = off
@@ -105,7 +105,7 @@ class TrackingMixin:
         """Camera delay: shift of the software trajectory that best matches the tracked one."""
         h = np.asarray(self.history[-300:], float)
         if len(h) < 20 or np.ptp(h[:, 3]) + np.ptp(h[:, 4]) < 50:
-            raise MachineError("Zu wenig Bewegung aufgezeichnet: erst die Gondel ein paar Mal fahren lassen.", "bad_request", 400)
+            raise MachineError("Too little movement recorded: move the gondola around a few times first.", "bad_request", 400)
         t = h[:, 0]
         best = (math.inf, 0.0)
         for lag in np.arange(0.0, 1.01, 0.02):

@@ -1,15 +1,15 @@
-// Livebild der Kamera (Originalperspektive) mit projiziertem Overlay und verschiebbaren Eckpunkten zum Einmessen.
+// Live camera view (original perspective) with projected overlay and draggable points for aligning.
 import { h, fmt } from './util.js';
 import { store } from './store.js';
 import { frameLoop, toImage, polyToImage } from './camera.js';
 import { strokesOf } from './drawing.js';
 import { colorHex } from './widgets.js';
 
-const CORNER_LABELS = ['1 oben links', '2 oben rechts', '3 unten rechts', '4 unten links'];
+const CORNER_LABELS = ['1 top left', '2 top right', '3 bottom right', '4 bottom left'];
 
 export function mountCameraView(root) {
-  const canvas = h('canvas', { class: 'cam-canvas', role: 'img', 'aria-label': 'Kamerabild mit Overlay' });
-  const msg = h('div', { class: 'cam-msg' }, 'Keine Kamera gewählt.');
+  const canvas = h('canvas', { class: 'cam-canvas', role: 'img', 'aria-label': 'Camera picture with overlay' });
+  const msg = h('div', { class: 'cam-msg' }, 'No camera selected.');
   const wrap = h('div', { class: 'cam-wrap' }, canvas, msg);
   root.append(wrap);
   const ctx = canvas.getContext('2d');
@@ -57,12 +57,12 @@ export function mountCameraView(root) {
     if (sr) { ctx.setLineDash([6, 5]); ctx.strokeStyle = '#ffd24d'; ctx.lineWidth = 1.4; path(polyToImage(g, [[sr[0], sr[1]], [sr[2], sr[1]], [sr[2], sr[3]], [sr[0], sr[3]], [sr[0], sr[1]]])); ctx.stroke(); ctx.setLineDash([]); }
     const az = store.get('camera')?.settings?.anchor_z_mm ?? 41;
     ctx.font = '600 12px system-ui';
-    for (const [i, a] of [cfg.geometry.anchor_left, cfg.geometry.anchor_right].entries()) {   // Anker laut Konfiguration
+    for (const [i, a] of [cfg.geometry.anchor_left, cfg.geometry.anchor_right].entries()) {   // anchors as configured
       const q = toImage(g, a[0], a[1], az);
       if (!q) continue;
       const x = q[0] * k(), y = q[1] * k();
       ctx.strokeStyle = '#ff8c00'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 8, 0, 7); ctx.stroke();
-      ctx.fillStyle = '#ff8c00'; ctx.fillText(i ? 'Anker R (Konfig)' : 'Anker L (Konfig)', x + 11, y - 9);
+      ctx.fillStyle = '#ff8c00'; ctx.fillText(i ? 'Anchor R (config)' : 'Anchor L (config)', x + 11, y - 9);
     }
     const pv = store.get('preview');
     if (pv?.drawing) {
@@ -90,7 +90,7 @@ export function mountCameraView(root) {
       }
     }
     const pr = store.get('presence');
-    if (pr?.outline && Date.now() / 1000 - pr.t < 2) {          // Person: Umriss und Skelett
+    if (pr?.outline && Date.now() / 1000 - pr.t < 2) {          // person: outline and skeleton
       ctx.fillStyle = pr.present ? 'rgba(255,80,160,.18)' : 'rgba(255,255,255,.08)';
       ctx.strokeStyle = '#ff50a0'; ctx.lineWidth = 2; path(pr.outline, true); ctx.fill(); ctx.stroke();
       ctx.strokeStyle = '#ffe14d'; ctx.lineWidth = 2.5; ctx.beginPath();
@@ -107,7 +107,7 @@ export function mountCameraView(root) {
       }
       if (tr.dev_mm != null && !tr.moving) {
         ctx.font = '600 13px system-ui'; ctx.fillStyle = '#1f9bff';
-        ctx.fillText(`Abweichung ${fmt(tr.dev_mm, 1)} mm`, tr.corners[1][0] * k() + 8, tr.corners[1][1] * k());
+        ctx.fillText(`Off by ${fmt(tr.dev_mm, 1)} mm`, tr.corners[1][0] * k() + 8, tr.corners[1][1] * k());
       }
     }
   }
@@ -161,7 +161,7 @@ export function mountCameraView(root) {
   return {
     start: () => loop.start(), stop: () => loop.stop(),
     setOverlay(v) { overlay = v; invalidate(); },
-    /** Bearbeitungsmodus: points in Bildpixeln (voll aufgelöst); null beendet ihn. */
+    /** Edit mode: points in full-resolution image px; null ends it. */
     edit(points, { onChange, labels, max = 4 } = {}) { edit = points ? { points: points.map((p) => [...p]), onChange, labels, max } : null; drag = -1; invalidate(); },
     editPoints: () => edit?.points ?? null,
   };

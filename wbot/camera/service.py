@@ -1,8 +1,8 @@
 """CameraService: one per app. Owns the frame source, the board mapping and the gondola tracking.
 
 Settings live in ``config/state/camera.json`` (written only when ``persist``), never in wbot.yaml:
-they describe where this camera hangs today, not the machine. Errors are ``MachineError`` with
-German messages, like the rest of the API.
+they describe where this camera hangs today, not the machine. Errors are ``MachineError``, like the
+rest of the API.
 """
 from __future__ import annotations
 
@@ -106,20 +106,20 @@ class CameraService(ToolsMixin, TrackingMixin, GuardMixin):
     def configure(self, patch: dict) -> dict:
         """Change settings (partial). Reopens the source when it changed."""
         if not isinstance(patch, dict):
-            raise MachineError("Erwartet ein Objekt mit Kamera-Einstellungen.", "bad_request", 400)
+            raise MachineError("Expected an object with camera settings.", "bad_request", 400)
         allowed = set(DEFAULTS) - {"calib", "lens"}
         bad = [k for k in patch if k not in allowed]
         if bad:
-            raise MachineError(f"Unbekannte Kamera-Einstellung: {', '.join(bad)}", "bad_request", 400)
+            raise MachineError(f"Unknown camera setting: {', '.join(bad)}", "bad_request", 400)
         src = patch.get("source")
         if src is not None:
             kind = src.get("kind", self.settings["source"]["kind"])
             if kind not in ("none", "device", "url", "sim"):
-                raise MachineError("Kameraquelle muss none, device, url oder sim sein.", "bad_request", 400)
+                raise MachineError("Camera source must be none, device, url or sim.", "bad_request", 400)
             if kind == "url" and not str(src.get("url", self.settings["source"]["url"])).strip():
-                raise MachineError("Bitte eine Stream-Adresse angeben.", "bad_request", 400)
+                raise MachineError("Please give a stream address.", "bad_request", 400)
         if "rotate" in patch and patch["rotate"] not in (0, 90, 180, 270):
-            raise MachineError("Drehung muss 0, 90, 180 oder 270 Grad sein.", "bad_request", 400)
+            raise MachineError("Rotation must be 0, 90, 180 or 270 degrees.", "bad_request", 400)
         with self._lock:
             old_src = dict(self.settings["source"])
             old_orient = (self.settings["rotate"], self.settings["mirror"])
@@ -200,10 +200,10 @@ class CameraService(ToolsMixin, TrackingMixin, GuardMixin):
         """(image, t, seq) of the newest oriented frame. Raises when no camera delivers."""
         src = self.source
         if src is None:
-            raise MachineError("Keine Kamera gewählt (Reiter Kamera).", "no_camera", 409)
+            raise MachineError("No camera selected (Camera tab).", "no_camera", 409)
         f = src.wait_frame(after_seq, timeout) if after_seq or src.latest() is None else src.latest()
         if f is None:
-            raise MachineError(src.error or "Die Kamera liefert noch kein Bild.", "no_frame", 503)
+            raise MachineError(src.error or "The camera delivers no picture yet.", "no_frame", 503)
         return self._orient(f.image), f.t, f.seq
 
     def averaged(self, n: int = 6, timeout: float = 6.0) -> np.ndarray:
@@ -245,13 +245,13 @@ class CameraService(ToolsMixin, TrackingMixin, GuardMixin):
     def geometry(self) -> BoardCamera:
         g = self.geom
         if g is None:
-            raise MachineError("Die Kamera ist noch nicht auf die Tafel eingemessen (Ecken setzen oder Marker erkennen).",
+            raise MachineError("The camera is not aligned to the board yet (detect the board or set the corners).",
                                "camera_uncalibrated", 409)
         if self.source is not None and self.source.latest() is not None:
             img, _, _ = self.frame()
             if (img.shape[1], img.shape[0]) != tuple(g.image_size):
-                raise MachineError(f"Die Kamera-Auflösung hat sich geändert ({img.shape[1]}x{img.shape[0]} statt "
-                                   f"{g.image_size[0]}x{g.image_size[1]}): bitte neu einmessen.", "camera_uncalibrated", 409)
+                raise MachineError(f"The camera resolution changed ({img.shape[1]}x{img.shape[0]} instead of "
+                                   f"{g.image_size[0]}x{g.image_size[1]}): please align the board again.", "camera_uncalibrated", 409)
         return g
 
     def set_correspondences(self, image_points, board_points, method: str = "corners", image_size=None,
@@ -282,7 +282,7 @@ class CameraService(ToolsMixin, TrackingMixin, GuardMixin):
         cov = g.coverage((0.0, 0.0, self.m.cfg.board.width_mm, self.m.cfg.board.height_mm))
         warnings = []
         if g.rms_mm > 3.0:
-            warnings.append(f"Die Punkte passen schlecht zusammen ({g.rms_mm:.1f} mm Restfehler). Positionen prüfen.")
+            warnings.append(f"The points do not fit well together ({g.rms_mm:.1f} mm residual). Check their positions.")
         return {"ok": True, "rms_px": g.rms_px, "rms_mm": g.rms_mm, "warnings": warnings, "coverage": cov}
 
     def clear_calibration(self) -> dict:
@@ -300,8 +300,7 @@ class CameraService(ToolsMixin, TrackingMixin, GuardMixin):
         q = found[0] if found is not None else detect.detect_board(img)
         b = self.m.cfg.board
         if q is None:
-            raise MachineError("Die Tafel ließ sich nicht sicher erkennen (z. B. weiße Wand hinter weißer Tafel). "
-                               "Bitte „Ecken von Hand“ nehmen.", "not_found", 422)
+            raise MachineError("The board could not be found reliably. Please set the corners by hand.", "not_found", 422)
         return {"image_points": q.tolist(),
                 "board_points": [[0.0, b.height_mm], [b.width_mm, b.height_mm], [b.width_mm, 0.0], [0.0, 0.0]],
                 "image_size": [int(img.shape[1]), int(img.shape[0])]}
@@ -323,15 +322,15 @@ class CameraService(ToolsMixin, TrackingMixin, GuardMixin):
             used.append(int(b["id"]))
         missing = [int(b["id"]) for b in mk["board"] if int(b["id"]) not in used]
         if not used:
-            raise MachineError("Keine Tafel-Marker im Bild. Die Marker müssen erst gedruckt und aufgeklebt werden "
-                               "(„Marker-Blatt drucken“). Ohne Marker: „Ecken von Hand“.", "not_found", 422)
+            raise MachineError("No board markers in the picture. Print and stick the markers first (marker sheet), or set the "
+                               "corners by hand.", "not_found", 422)
         if len(used) < 2:
-            raise MachineError(f"Nur {len(used)} Tafel-Marker erkannt (nötig: mindestens 2, besser 4). "
-                               f"Fehlend: {', '.join(map(str, missing)) or '-'}.", "not_found", 422)
+            raise MachineError(f"Only {len(used)} board markers found (at least 2 needed, 4 is better). "
+                               f"Missing: {', '.join(map(str, missing)) or '-'}.", "not_found", 422)
         out = self.set_correspondences(img_pts, brd_pts, "markers", (img.shape[1], img.shape[0]), image=img)
         out["markers"], out["missing"] = used, missing
         if missing:
-            out["warnings"].append(f"Marker {', '.join(map(str, missing))} nicht gefunden - mit allen vier ist es genauer.")
+            out["warnings"].append(f"Marker {', '.join(map(str, missing))} not found - all four are more accurate.")
         return out
 
     # ------------------------------------------------------------------ images
@@ -351,7 +350,7 @@ class CameraService(ToolsMixin, TrackingMixin, GuardMixin):
             g = self.geometry()
             img = g.rectify(img, self.view_rect(), float(self.settings["view"]["px_per_mm"]))
         elif view != "raw":
-            raise MachineError("Ansicht muss raw oder board sein.", "bad_request", 400)
+            raise MachineError("View must be raw or board.", "bad_request", 400)
         if overlay:
             from .overlay import draw_overlay
             img = draw_overlay(self, img, view)
@@ -360,7 +359,7 @@ class CameraService(ToolsMixin, TrackingMixin, GuardMixin):
             img = cv2.resize(img, (int(width), max(1, int(img.shape[0] * k))), interpolation=cv2.INTER_AREA)
         ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, int(max(30, min(95, quality)))])
         if not ok:
-            raise MachineError("Bild konnte nicht kodiert werden.", "internal", 500)
+            raise MachineError("Picture could not be encoded.", "internal", 500)
         data = buf.tobytes()
         if len(self._jpeg_cache) > 12:
             self._jpeg_cache.clear()
