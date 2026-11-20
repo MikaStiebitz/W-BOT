@@ -27,7 +27,7 @@ export function caps(state, job) {
   const base = !connected ? 'Not connected. Connect at the top.'
     : alarm ? 'Alarm active. Unlock ($X) or reset first.' : '';
   const idle = base || (busy ? (jobActive ? 'A job is running. Pause or cancel it first.' : 'The machine is moving. Wait or press E-stop.') : '');
-  const abs = idle || (!referenced ? 'No position reference. Set the gondola position first (Drive tab).' : '');
+  const abs = idle || (!referenced ? 'No position reference. Set the gondola position first (Setup tab).' : '');
 
   return {
     connected, alarm, busy, jobActive, referenced, ms,

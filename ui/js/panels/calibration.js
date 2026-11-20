@@ -213,7 +213,7 @@ export function mountCalibration(root) {
   /* ---------- Layout ---------- */
   root.append(
     sect('1 Draw crosses',
-      h('p', { class: 'muted', style: { fontSize: '14px' } }, 'The machine draws a grid of small crosses. Then you measure their centers with a ruler or tape. First set the position reference and move the gondola into the drawing area, e.g. with “Park” (Drive tab).'),
+      h('p', { class: 'muted', style: { fontSize: '14px' } }, 'The machine draws a grid of small crosses. Then you measure their centers with a ruler or tape. First set the position reference and move the gondola into the drawing area, e.g. with “Park” (Move tab).'),
       h('div', { class: 'grid2' }, nx.el, ny.el), h('div', { class: 'grid2' }, ins.el, h('span')), noPattern,
       h('div', { class: 'grid2' }, drawBtn, dryBtn), drawNote, progress, jobLine),
     sect('2 Enter measurements',

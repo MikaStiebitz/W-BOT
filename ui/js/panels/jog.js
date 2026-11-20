@@ -1,4 +1,4 @@
-// Tab "Drive": position reference, jog pad, go to, park, pen, colors.
+// Move tab: jog pad, go to, park, pen, position reference.
 import { h, fmt, isTyping, lsSet } from '../util.js';
 import { icon } from '../icons.js';
 import { store } from '../store.js';

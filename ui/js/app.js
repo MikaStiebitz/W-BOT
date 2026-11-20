@@ -11,6 +11,7 @@ import { mountSetup } from './panels/setup.js';
 import { mountJog } from './panels/jog.js';
 import { mountMore } from './panels/more.js';
 import { refreshCamera } from './camera.js';
+import { initSliders } from './sliderfx.js';
 
 const TABS = [
   { id: 'draw', label: 'Draw', mount: mountDraw },
@@ -132,6 +133,7 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => { if (e.code === 'Space' && !textEntry(e.target)) { e.preventDefault(); e.stopPropagation(); } }, true);
 
 /* ---------- Start ---------- */
+initSliders();
 mountHeader(document.getElementById('top'));
 mountBoard(document.getElementById('board-col'));
 mountTabs();
