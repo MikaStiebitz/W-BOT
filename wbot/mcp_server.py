@@ -29,7 +29,7 @@ from typing import Any, Literal
 
 import httpx
 from mcp.server.mcpserver import MCPServer
-from mcp_types import CallToolResult, TextContent, ToolAnnotations
+from mcp_types import CallToolResult, ImageContent, TextContent, ToolAnnotations
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from .drawing import Drawing
@@ -59,6 +59,7 @@ position, fix, then draw. dry_run=true runs the whole job with the pen up.
 start a second drawing while one is running (it is refused). pause_job / resume_job / cancel_job (lifts the pen) \
 and emergency_stop exist; after an emergency stop a human must unlock and re-reference.
 5. Colour changes cost time (the revolver turns): group things by colour.
+6. If a camera is set up, camera_snapshot shows what is really on the board (with the plan as overlay): look before drawing next to existing content, and after a drawing to check it.
 
 TIPS: one draw call = one job, so put a whole composition into one call (draw_strokes, draw_shapes). Close a \
 polygon by repeating its first point. Single-stroke font: text height is the cap height; below ~15 mm text gets \
@@ -139,6 +140,39 @@ every 10-30 s after starting a drawing."""
         c = await ctx()
         job = await api.get("/api/job")
         return f"job: {job_text(job)}\nmachine: {c.state['machine']['state']}"
+
+    @tool(_RO)
+    async def camera_snapshot(view: Literal["board", "camera"] = "board", overlay: bool = True, width: int = 1280) -> Any:
+        """Live photo of the whiteboard from the camera: what is REALLY on the board. view="board" (default) is the \
+rectified top-down view in board orientation (x right, y up, covering the board plus a margin; the text gives the mm \
+range of the image), view="camera" the raw camera picture. With overlay=true it shows the board outline (orange), the \
+usable area (yellow, dashed), the planned drawing of the current/last job (magenta or pen colour), where the software \
+believes the pen is (green cross) and where the camera sees the gondola marker (blue circle). Use it to check a result, \
+find free space or compare plan and reality. Never moves anything."""
+        await ctx()
+        info = await api.get("/api/camera")
+        if not info.get("source"):
+            raise McpToolError("No camera is selected. A human chooses one in the web UI (tab Kamera).", "no_camera")
+        v = "board" if view == "board" else "raw"
+        if v == "board" and not info.get("calibrated"):
+            raise McpToolError("The camera is not calibrated to the board yet (web UI, tab Kamera, step 3). "
+                               "view='camera' gives the raw picture.", "camera_uncalibrated")
+        w = max(320, min(int(width), 1920))
+        jpg = await api.request("GET", f"/api/camera/frame.jpg?view={v}&w={w}&q=80&overlay={int(bool(overlay))}")
+        if not isinstance(jpg, bytes):
+            raise McpToolError("The camera did not return an image.")
+        lines = [f"camera snapshot, view={view}"]
+        if v == "board":
+            x0, y0, x1, y1 = info["view_rect"]
+            lines.append(f"image spans x {x0:g}..{x1:g} mm (left to right) and y {y1:g}..{y0:g} mm (top to bottom), "
+                         f"about {w / (x1 - x0):.2f} px per mm; parts the camera cannot see are black")
+        tr = info.get("track") or {}
+        if tr.get("pen"):
+            lines.append(f"gondola marker: pen seen at x={tr['pen'][0]:.1f} y={tr['pen'][1]:.1f} mm"
+                         + (f", {tr['dev_mm']:.1f} mm from the software position" if tr.get("dev_mm") is not None else ""))
+        import base64
+        return [TextContent(type="text", text="\n".join(lines)),
+                ImageContent(type="image", data=base64.b64encode(jpg).decode(), mime_type="image/jpeg")]
 
     # ------------------------------------------------------------------ preview
     @tool(_RO)

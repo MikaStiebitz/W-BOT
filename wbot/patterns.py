@@ -445,4 +445,26 @@ def _full(cfg, p):
     return s
 
 
-__all__ = ["Param", "Pattern", "REGISTRY", "build_pattern", "pattern_to_dict"]
+def tape_points(cfg: Config, cols: int = 3, rows: int = 3, inset_mm: float = 20.0) -> list[tuple[str, float, float]]:
+    """Named points (A, B, C ... row by row from top-left) for the tape-measure calibration."""
+    x0, y0, x1, y1, _, _ = _ctx(cfg)
+    xs, ys = np.linspace(x0 + inset_mm, x1 - inset_mm, cols), np.linspace(y1 - inset_mm, y0 + inset_mm, rows)
+    return [(chr(65 + r * cols + k), float(x), float(y)) for r, y in enumerate(ys) for k, x in enumerate(xs)]
+
+
+@_register("tape-points", "Maßband-Punkte",
+           "Beschriftete Kreuze (A, B, C ...) für die Kalibrierung mit dem Maßband: nur Abstände messen.",
+           [_P("cols", "Spalten", "int", 3, 2, 5), _P("rows", "Zeilen", "int", 3, 2, 4),
+            _P("arm_mm", "Armlänge", "float", 12.0, 4, 20, "mm"), _P("label_size_mm", "Schrifthöhe", "float", 14.0, 6, 30, "mm")])
+def _tape(cfg, p):
+    c, a, hs = p["color"], p["arm_mm"], p["label_size_mm"]
+    x0, y0, x1, y1, cx, cy = _ctx(cfg)
+    s: list[Stroke] = []
+    for name, x, y in tape_points(cfg, p["cols"], p["rows"], max(a, 20.0)):
+        s += _cross(x, y, a, c)
+        w, _ = measure(name, hs)
+        s += text_strokes(name, hs, x + a + 3 if x < cx + 1 else x - a - 3 - w, y + 3 if y < cy else y - 3 - hs, color=c)
+    return s
+
+
+__all__ = ["Param", "Pattern", "REGISTRY", "build_pattern", "pattern_to_dict", "tape_points"]

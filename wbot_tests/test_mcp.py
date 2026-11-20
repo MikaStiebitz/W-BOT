@@ -29,7 +29,8 @@ from wbot.drawing import Drawing
 ROOT = Path(__file__).resolve().parent.parent
 EXPECTED_TOOLS = {"get_status", "get_board_info", "list_patterns", "preview_drawing", "draw_pattern",
                   "draw_strokes", "draw_text", "draw_shape", "draw_shapes", "draw_svg", "job_status", "pause_job",
-                  "resume_job", "cancel_job", "emergency_stop", "pen_up", "move_to", "select_color"}
+                  "resume_job", "cancel_job", "emergency_stop", "pen_up", "move_to", "select_color",
+                  "camera_snapshot"}
 SQUARE = [[400, 300], [460, 300], [460, 360], [400, 360], [400, 300]]
 
 
@@ -79,6 +80,26 @@ async def job_error_mm(c) -> float:
 
 
 # ------------------------------------------------------------------ listing, info, preview
+async def test_camera_snapshot(plotter):
+    m, app = plotter
+    async with mcp_client(app) as c:
+        res = await c.call_tool("camera_snapshot", {})
+        assert res.is_error and "No camera" in text(res)
+        m.goto(750, 450)
+        app.state.camera.configure({"source": {"kind": "sim"}})
+        app.state.camera.frame(timeout=5.0)
+        res = await c.call_tool("camera_snapshot", {})
+        assert res.is_error and "not calibrated" in text(res)
+        raw = await c.call_tool("camera_snapshot", {"view": "camera", "width": 640})
+        assert not raw.is_error and images(raw)[0].mime_type == "image/jpeg"
+        assert Image.open(io.BytesIO(base64.b64decode(images(raw)[0].data))).width == 640
+        app.state.camera.calibrate_from_markers()
+        res = await c.call_tool("camera_snapshot", {"view": "board"})
+        assert not res.is_error and "image spans x" in text(res)
+        im = Image.open(io.BytesIO(base64.b64decode(images(res)[0].data)))
+        assert im.format == "JPEG" and im.width == 1280
+
+
 async def test_tool_listing_resources_and_instructions(plotter):
     _, app = plotter
     async with mcp_client(app) as c:

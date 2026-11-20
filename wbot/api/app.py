@@ -123,8 +123,15 @@ def create_app(machine: Machine | None = None, *, serve_ui: bool = True) -> Fast
     async def _startup() -> None:  # noqa: D401
         hub.loop = asyncio.get_running_loop()
 
+    from ..camera.service import CameraService
+    from ..camera_api import register_camera_routes
+    cam = CameraService(m, persist=m.persist)
+    m.camera = cam
+    app.state.camera = cam
+
     @app.on_event("shutdown")
     async def _shutdown() -> None:
+        cam.shutdown()
         m.shutdown()
 
     @app.exception_handler(MachineError)
@@ -286,6 +293,8 @@ def create_app(machine: Machine | None = None, *, serve_ui: bool = True) -> Fast
             pass
         finally:
             hub.clients.discard(q)
+
+    register_camera_routes(app, m, cam)
 
     from ..mcp_mount import attach_mcp       # AI control at /mcp (lazy: the mcp package loads on first use)
     attach_mcp(app, m)

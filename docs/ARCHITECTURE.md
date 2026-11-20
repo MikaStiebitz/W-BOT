@@ -210,6 +210,19 @@ Sicherheits-Gate, Referenz-Pflicht, Beschnitt und `safety.py`.
 * Bekannte REST-Eigenheit: `POST /api/jobs`, `goto`, `pen` … **blockieren**, während ein Job läuft (sie warten auf
   `_cmd_lock`), statt sofort `job_running` zu melden. Die MCP-Schicht prüft deshalb vorher selbst (`refuse_if_job_running`).
 
+## Kamera (`wbot/camera/`, `wbot/camera_api.py`, `wbot/calibration_tape.py`)
+
+* `CameraService` (eine pro App, `app.state.camera`, `machine.camera`): Quelle (`device` per OpenCV/DirectShow inkl. OBS Virtual Camera, `url`, `sim`, Standbild), immer nur das neueste Bild, Einstellungen in `config/state/camera.json` (nur mit `persist`).
+* Tafel ↔ Bild (`geometry.BoardCamera`): Homographie Tafel(z=0) → entzerrte Pixel aus ≥ 4 Punktpaaren (ArUco-Marker an der Tafel: alle vier Ecken je Marker; oder Tafelecken von Hand/automatisch), optional Objektivmodell aus Schachbrett-Aufnahmen. Kamerazentrum aus der Homographie (Brennweite geschätzt) für Punkte vor der Tafel (Gondel-Marker, Parallaxe).
+* Entzerrte Draufsicht `GET /api/camera/frame.jpg?view=board` (Rechteck `view_rect`, `px_per_mm`), die UI legt sie in der Brettansicht unter die Zeichnung (Überblenden).
+* Tracking: ArUco-Marker auf der Gondel (Höhe vor der Tafel, Versatz zum Stift einlernbar) → WS `{"type":"camera"}`; Warnung, wenn die Gondel im Stillstand > `tracking.warn_mm` neben der Soll-Position steht.
+* Auto-Kalibrierung (`autocal.py`): Messkreuze zeichnen → Gondel links/rechts oben parken → jedes Kreuz in einem 4 px/mm-Ausschnitt finden (Vorlage + Geradenfit beider Arme), verdeckte Kreuze aus der anderen Ansicht → `calibration.fit_geometry`. Übernommen wird nur per `POST /api/calibration/apply`. WS `{"type":"autocal"}`.
+* Sim-Kamera (`simcam.py`): schräge, verrauschte Kamera filmt die echte Plant-Spur samt Gondel und Markern – damit sind Einmessen, Tracking und Auto-Kalibrierung ohne Hardware getestet (`wbot_tests/test_camera.py`).
+* Maßband-Kalibrierung: Muster `tape-points` (Kreuze A–I), nur Abstände messen, Fit von Riemenmaß (gut bestimmt) und Ankern (teilweise) aus Abstandsresiduen.
+* MCP: `camera_snapshot` (Draufsicht oder Rohbild, optional mit Overlay).
+
+**UNVERIFIED an echter Hardware:** echte Webcam/OBS-Indizes und Auflösungen, Marker-Erkennung bei Raumlicht, Genauigkeit der Kreuzmessung mit echtem Stift und Objektiv.
+
 ## Qualitätsregeln
 
 * Tests: pytest, `wbot_tests/`, schnell (< 60 s gesamt), Simulator mit hohem `speed`.

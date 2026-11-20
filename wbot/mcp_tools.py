@@ -45,7 +45,7 @@ class Api:
         self.job_lock = asyncio.Lock()      # serialises "check no job runs" + "start job" (see refuse_if_job_running)
         logging.getLogger("httpx").setLevel(logging.WARNING)     # one INFO line per request is noise
 
-    async def request(self, method: str, path: str, **kw) -> dict | list | str:
+    async def request(self, method: str, path: str, **kw) -> dict | list | str | bytes:
         try:
             r = await self.client.request(method, path, **kw)
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadError, httpx.RemoteProtocolError, OSError) as exc:
@@ -63,7 +63,10 @@ class Api:
                 msg, code = r.text[:300] or f"HTTP {r.status_code}", "error"
             hint = HUMAN_HINTS.get(code)
             raise McpToolError(f"{msg}" + (f" [{hint}]" if hint else ""), code)
-        return r.json() if "json" in r.headers.get("content-type", "") else r.text
+        ct = r.headers.get("content-type", "")
+        if ct.startswith("image/"):
+            return r.content
+        return r.json() if "json" in ct else r.text
 
     async def get(self, path: str):
         return await self.request("GET", path)

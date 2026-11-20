@@ -59,6 +59,7 @@ class Machine(ReferenceMixin, MotionMixin, SimMixin):
         self._last_ref_save = 0.0
         self.pen_known = False                  # pen position commanded since connect/reset
         self.sim_opts: dict = {}
+        self.camera = None                      # CameraService (set by the web app, see wbot/camera)
 
     @contextlib.contextmanager
     def _cmd(self):
