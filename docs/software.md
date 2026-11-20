@@ -11,7 +11,19 @@ Host software for the V-plotter: MKS DLC32 (ESP32) with FluidNC v3.9.9, two belt
 .venv\Scripts\python.exe -m pytest                                     # all tests (simulator, no hardware)
 ```
 
-Without arguments the UI starts **in the simulator**. A serial port is only opened with `--connect serial --port …` or via the "Serial" tab. The UI text is currently German.
+Without arguments the UI starts **in the simulator**. A serial port is only opened with `--connect serial --port …` or via the connection options (gear button in the header).
+
+## The web UI in short
+
+| Tab | What it does |
+|---|---|
+| **Draw** | Drop a PNG, JPEG, WebP or SVG (or paste, or pick a sample). Images are traced into pen paths and previewed on the board exactly as they will be plotted. *Style*: auto, lines (centre lines), outline, fill (hatching with the pen width). *Detail* sets resolution and precision; *Use all pen colours* splits the image over the three pens. |
+| **Pens** | Interactive 3D revolver. Colour, name and line width of every pen; the width is used for the preview, the hatching and the sample stroke. |
+| **Setup** | One click: connect, find the camera picture, the whiteboard and the motors, and set the gondola position (in the simulator the position is known; on real hardware click the gondola on the board). The measured motor positions are applied only after you confirm. |
+| **Move** | Jog, go to a point, park, pen up/down, position reference. |
+| **More** | Camera (markers, lens, people guard), calibration with measured crosses, servo tests, simulator error injection, console, settings. |
+
+Errors appear as one dismissible notice per cause; repeated errors never stack. Image upload: `POST /api/import` (multipart `file` + JSON `options`: `mode`, `detail`, `invert`, `use_pen_colors`, `pen`).
 
 ## How the accuracy comes about
 
@@ -19,7 +31,7 @@ FluidNC computes naively: belt length = distance from pulley centre to pen. The 
 
 With gondola V2 the belts attach at two points (x = ∓8 mm, 176 mm above the pen) and the gondola tilts as a rigid body into its static equilibrium (`wbot/gondola.py`; about 2° on average; ignoring it costs up to 35 mm). The centre of gravity (`geometry.com_height_mm`, `com_offset_x_mm`) enters with about 1–3 mm of drawing error per mm of measurement error, so measure or calibrate it. Long lines are subdivided adaptively (chord error ≤ 0.02 mm). In the simulator with real physics the drawn trace deviates less than 0.05 mm from the target; without pre-distortion it would be 12–17 mm.
 
-**Reference.** The firmware has no absolute position: at power-up it believes (0 | 0). The gondola must therefore **hang at the boot position when you power on** (default: lower left corner; `firmware.boot_physical` in `config/wbot.yaml`; if you change it, regenerate and upload the FluidNC config). Then confirm "gondola is here now" in the UI. Opening the COM port may reset the board (DTR), in which case set the reference again.
+**Reference.** The firmware has no absolute position: at power-up it believes (0 | 0). The gondola must therefore **hang at the boot position when you power on** (default: lower left corner; `firmware.boot_physical` in `config/wbot.yaml`; if you change it, regenerate and upload the FluidNC config). Then set the position in the UI (Setup, or Move → Position reference). Opening the COM port may reset the board (DTR), in which case set the reference again.
 
 **Usable drawing area:** x 120–1380 mm, y 10–750 mm (`board.margin_*` in `config/wbot.yaml`; the reasoning is in `wbot/workspace.py`). The motors sit only 41 mm above the board and the belts attach 176 mm *above* the pen on gondola V2: near y ≈ 865 the attachment point is level with the pulley centre (belt horizontal, error gain → ∞), and outside x 120–1380 a belt barely carries load. In the lower corners the far belt only carries about 0.3 N (sag!).
 
@@ -36,9 +48,9 @@ With gondola V2 the belts attach at two points (x = ∓8 mm, 176 mm above the pe
 
 1. Counterweights on, gondola at the boot position, power on.
 2. Generate the FluidNC config (`firmware-config`), upload it, restart; check the boot log (`Kinematic system: WallPlotter`, `Axis count 4`, no `[MSG:ERR`). Details in [electronics.md](electronics.md).
-3. Connect, set the reference, test servos (Servos tab): pen ±, revolver 1/2/3.
+3. Connect, set the reference, test the servos (More → Servos): pen ±, revolver 1/2/3.
 4. Jog in small steps and check the direction (`drive.invert_left/right`).
-5. Draw the "calibration grid" or "measuring crosses" dry, then for real; compare with a tape measure and use the Calibration tab.
+5. Draw the "calibration grid" or "measuring crosses" dry, then for real; compare with a tape measure and use More → Calibration.
 
 ## Over Wi-Fi
 
@@ -60,7 +72,7 @@ This prints the FluidNC commands (`$Sta/SSID=…`, `$Sta/Password=<YOUR-WIFI-PAS
 .venv\Scripts\python.exe -m wbot serve --connect wifi --board-host 192.168.1.50 --protocol websocket
 ```
 
-(`--host` is the HTTP bind address of the UI; the board is `--board-host`.) In the UI choose "WLAN", enter the host (optionally `host:port`), pick Telnet or WebSocket, and connect. If `wbot.local` does not resolve (no mDNS on the PC), use the IP.
+(`--host` is the HTTP bind address of the UI; the board is `--board-host`.) In the connection options (gear button) choose "Wi-Fi", enter the host (optionally `host:port`), pick Telnet or WebSocket, and connect. If `wbot.local` does not resolve (no mDNS on the PC), use the IP.
 
 **Differences from serial.** Connecting over Wi-Fi does **not reset** the board (no DTR) and there is no boot banner. The firmware position, and thus the reference, survives disconnect and reconnect: if the gondola has not moved since the last save, the reference is restored (with a note, please check). After an emergency stop, a lost connection, or motion since the save, it is gone or "uncertain" and has to be confirmed again. A lost connection during a move is, as with serial, an emergency stop. The watchdog time without data is 8 s over Wi-Fi (5 s serial).
 

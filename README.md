@@ -14,14 +14,14 @@
 
 - **Three colours, no ramp.** Steel pins glide flat over a park ring and a lifting pad; a crank-and-rod lifter (dead-centre in the "up" position) raises one pen by 5 mm at a time. See [docs/assembly.md](docs/assembly.md).
 - **Accurate drawing.** The host software pre-distorts every point so that FluidNC's naive wall-plotter kinematics follow the real belt geometry (tangent model, belt wrap, tilting gondola). In the simulator the drawn line stays within 0.05 mm of the target.
-- **Web UI, simulator first.** Jog, calibrate, preview, and draw from the browser. It starts in a simulator; real hardware is only opened on request.
+- **Web UI, simulator first.** Drop an image (PNG, JPEG, SVG), see the traced pen paths, set up the board and motors with one click, and draw from the browser. It starts in a simulator; real hardware is only opened on request.
 - **Draw with an AI.** An [MCP](https://modelcontextprotocol.io) server lets an AI assistant (any MCP client) preview and draw shapes, text and SVGs through the same safety layer as the UI.
 - **Drive it over Wi-Fi.** Telnet or WebSocket to the FluidNC board, with a fake board for testing without hardware.
 - **Cheap, printable, open.** Everything except the fasteners, motors and electronics is 3D printed; CAD (Fusion, STL, 3MF) is in the repo.
 
 <p align="center">
   <img src="docs/img/ui-simulator.png" alt="Web UI drawing a pentagram in the simulator" width="720"><br>
-  <sub>The web UI in simulator mode (the interface text is currently German).</sub>
+  <sub>The web UI in simulator mode: drop an image, see the traced pen paths, press Draw.</sub>
 </p>
 
 ## Quick start (no hardware needed)
