@@ -1,9 +1,11 @@
-"""People at the board: silhouette, a stick skeleton, and a "see-through" filter. No model download.
+"""Objects at the board (people, a ladder, a chair ...): outlines, a stick skeleton, a "see-through" filter.
 
-* Foreground: an adaptive background model (MOG2, slow learning) of the low-resolution picture. The
-  gondola and its belts move by design; their projected area is masked out by the caller.
-* Person: a large foreground blob (plus OpenCV's HOG people detector where the installed OpenCV has it).
-  On/off with hysteresis so a single noisy frame does not flip it.
+* Only the board and its surroundings are watched (``roi`` from the caller); the gondola and its
+  belts move by design and are masked out.
+* Foreground = colour difference to a remembered background picture, after compensating the webcam's
+  automatic exposure (it re-adjusts when something big enters). If most of the watched area changes at
+  once it is a lighting change: the background is re-learned and nothing is reported.
+* Any large enough difference blob is an object; on/off with hysteresis so one noisy frame does not flip it.
 * Skeleton: the medial axis of the silhouette (scikit-image ``skeletonize``), drawn as short segments.
   It is a shape skeleton, not a joint model: honest, cheap and fun.
 * Filter: pixels under the person are replaced by the last clean background of that spot.
@@ -16,20 +18,17 @@ import cv2
 import numpy as np
 
 WORK_W = 480
-MIN_AREA_FRAC = 0.02           # of the image
-ON_FRAMES, OFF_FRAMES = 2, 6
+MIN_AREA_FRAC = 0.008          # of the watched area (board surroundings)
+MAX_OBJECTS = 6
+DIFF_MIN = 22.0                # colour difference (0..255) to the remembered background
+ON_FRAMES, OFF_FRAMES = 3, 6
 
 
 class PresenceWatch:
     def __init__(self) -> None:
         self.reset()
-        self.hog = None                         # OpenCV 5 moved the HOG people detector out of the main package
-        if hasattr(cv2, "HOGDescriptor"):
-            self.hog = cv2.HOGDescriptor()
-            self.hog.setSVMDetector(cv2.HOGDescriptor_getDefaultPeopleDetector())
 
     def reset(self) -> None:
-        self.bg = cv2.createBackgroundSubtractorMOG2(history=400, varThreshold=28, detectShadows=False)
         self.clean: np.ndarray | None = None
         self.mask: np.ndarray | None = None          # small person mask (uint8)
         self.k = 1.0
@@ -40,29 +39,52 @@ class PresenceWatch:
         self.last_seen = 0.0
         self.state: dict = {"present": False}
 
-    def update(self, img: np.ndarray, exclude: list[np.ndarray] | None = None, warmup: int = 15) -> dict:
-        """``exclude``: polygons (full-resolution px) that move on purpose (gondola, belts)."""
+    def update(self, img: np.ndarray, exclude: list[np.ndarray] | None = None, warmup: int = 6,
+               roi: np.ndarray | None = None) -> dict:
+        """``exclude``: polygons (full-resolution px) that move on purpose (gondola, belts).
+        ``roi``: polygon (full-resolution px) of the board's surroundings; only objects there count."""
         h0, w0 = img.shape[:2]
         k = WORK_W / w0
-        small = cv2.resize(img, (WORK_W, int(h0 * k)), interpolation=cv2.INTER_AREA)
+        small = cv2.resize(img, (WORK_W, int(h0 * k)), interpolation=cv2.INTER_AREA).astype(np.float32)
         if self.clean is None or self.clean.shape != small.shape:
             self.reset()
-            self.clean = small.astype(np.float32)
+            self.clean = small.copy()
         self.k, self.n = k, self.n + 1
-        fg = self.bg.apply(small, learningRate=0.02 if self.n < warmup else 0.003)
-        fg = cv2.morphologyEx(fg, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+        H, W = small.shape[:2]
+        area = np.full((H, W), 255, np.uint8)
+        if roi is not None and len(roi) >= 3:
+            area[:] = 0
+            cv2.fillPoly(area, [np.round(np.asarray(roi) * k).astype(np.int32)], 255)
         for poly in exclude or []:
-            cv2.fillPoly(fg, [np.round(np.asarray(poly) * k).astype(np.int32)], 0)
+            cv2.fillPoly(area, [np.round(np.asarray(poly) * k).astype(np.int32)], 0)
+        inside = area > 0
+        # exposure: webcams re-adjust brightness when something big enters - compare at the same gain
+        g_cur, g_ref = small.mean(axis=2), self.clean.mean(axis=2)
+        if inside.any():
+            gain = float(np.clip(np.median(g_ref[inside]) / max(np.median(g_cur[inside]), 1.0), 0.6, 1.6))
+            small = small * gain
+        diff = cv2.GaussianBlur(np.abs(small - self.clean).max(axis=2), (5, 5), 0)
+        noise = float(np.median(diff[inside])) if inside.any() else 3.0
+        fg = ((diff > max(DIFF_MIN, 4.0 * noise)) & inside).astype(np.uint8) * 255
+        # a lighting change touches the whole picture, an object only a part of it: count changed grid cells
+        cells = changed = 0
+        for ys in np.array_split(np.arange(H), 6):
+            for xs in np.array_split(np.arange(W), 8):
+                ins = inside[np.ix_(ys, xs)]
+                if ins.mean() < 0.5:
+                    continue
+                cells += 1
+                changed += fg[np.ix_(ys, xs)][ins].mean() > 0.3 * 255
+        lighting = (cells > 0 and changed > 0.6 * cells) or self.n < warmup   # learn it, do not report
+        if lighting:
+            self.clean = self.clean * 0.5 + small * 0.5
+            fg[:] = 0
+        fg = cv2.morphologyEx(fg, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
         fg = cv2.morphologyEx(fg, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
-        H, W = fg.shape
         n, lab, st, _ = cv2.connectedComponentsWithStats(fg, 8)
-        cand = [i for i in range(1, n) if st[i][4] > MIN_AREA_FRAC * W * H and st[i][3] > 0.18 * H]
-        blob = max(cand, key=lambda i: st[i][4]) if cand else None
-        hog_hit = False
-        if self.hog is not None and self.n % 3 == 0 and self.n >= warmup:
-            rects, weights = self.hog.detectMultiScale(small, winStride=(8, 8), padding=(8, 8), scale=1.06)
-            hog_hit = any(float(w) > 0.6 for w in np.ravel(weights)) if len(rects) else False
-        seen = self.n >= warmup and (blob is not None or hog_hit)
+        min_px = MIN_AREA_FRAC * max(int(inside.sum()), 1)
+        objs = sorted((i for i in range(1, n) if st[i][4] > min_px), key=lambda i: -st[i][4])[:MAX_OBJECTS]
+        seen = bool(objs)
         if seen:
             self._on, self._off = self._on + 1, 0
         else:
@@ -72,23 +94,29 @@ class PresenceWatch:
             self.present, self.since = True, now
         elif self.present and self._off >= OFF_FRAMES:
             self.present = False
-        mask = (lab == blob).astype(np.uint8) * 255 if blob is not None else np.zeros_like(fg)
+        mask = np.isin(lab, objs).astype(np.uint8) * 255 if objs else np.zeros_like(fg)
         self.mask = mask
-        # clean background: learn only where nobody is (and slowly, so new ink is taken over)
+        # remembered background: learn where nothing stands; under an object only very slowly, so a
+        # forgotten object or a wrong start picture fades out after a few minutes
         free = cv2.dilate(mask, np.ones((15, 15), np.uint8)) == 0
-        self.clean[free] = self.clean[free] * 0.85 + small[free].astype(np.float32) * 0.15
-        st_out: dict = {"present": self.present, "t": now}
+        if not lighting:
+            self.clean[free] = self.clean[free] * 0.9 + small[free] * 0.1
+            self.clean[~free] = self.clean[~free] * 0.998 + small[~free] * 0.002
+        st_out: dict = {"present": self.present, "t": now, "objects": len(objs), "adapting": bool(lighting)}
         if self.present:
             self.last_seen = now
             st_out["since"] = round(now - self.since, 1)
-        if blob is not None:
-            x, y, w, h = (int(v) for v in st[blob][:4])
-            st_out["bbox"] = [round(x / k), round(y / k), round((x + w) / k), round((y + h) / k)]
-            cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            c = max(cnts, key=cv2.contourArea)
-            c = cv2.approxPolyDP(c, 1.5, True).reshape(-1, 2)
-            st_out["outline"] = (c / k).round(1).tolist()
-            st_out["skeleton"] = self._skeleton(mask, k)
+        if objs:
+            x0 = min(st[i][0] for i in objs); y0 = min(st[i][1] for i in objs)
+            x1 = max(st[i][0] + st[i][2] for i in objs); y1 = max(st[i][1] + st[i][3] for i in objs)
+            st_out["bbox"] = [round(x0 / k), round(y0 / k), round(x1 / k), round(y1 / k)]
+            outlines = []
+            for i in objs:
+                cnts, _ = cv2.findContours((lab == i).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                c = cv2.approxPolyDP(max(cnts, key=cv2.contourArea), 1.5, True).reshape(-1, 2)
+                outlines.append((c / k).round(1).tolist())
+            st_out["outlines"], st_out["outline"] = outlines, outlines[0]
+            st_out["skeleton"] = self._skeleton((lab == objs[0]).astype(np.uint8) * 255, k)
         self.state = st_out
         return st_out
 

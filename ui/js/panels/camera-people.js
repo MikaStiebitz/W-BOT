@@ -12,9 +12,9 @@ export function mountPeople(root, sect, p) {
   const ppl = () => store.get('camera')?.settings?.people ?? {};
   const put = async (patch) => store.set({ camera: await api.cameraPut(patch) });
   const guard = segmented({ label: 'Guard', fill: true, value: ppl().guard ?? 'warn', options: [
-    { value: 'off', label: 'Off' }, { value: 'warn', label: 'Show and warn' }, { value: 'protect', label: 'Protect', title: 'No start and pause while someone stands at the board' }],
+    { value: 'off', label: 'Off' }, { value: 'warn', label: 'Show and warn' }, { value: 'protect', label: 'Protect', title: 'No start and pause while something is in front of the board' }],
   onChange: (v) => put({ people: { guard: v } }) });
-  const hide = toggle({ label: 'Hide people in the picture', onChange: (v) => put({ people: { filter: v } }) });
+  const hide = toggle({ label: 'Hide objects in the picture', onChange: (v) => put({ people: { filter: v } }) });
   const resume = toggle({ label: 'Resume a paused job once the board is free', onChange: (v) => put({ people: { resume: v } }) });
   const follow = toggle({ label: 'Follow camera movement automatically', onChange: (v) => put({ watch: { enabled: v } }) });
   const status = h('div', { class: 'stats' });
@@ -29,7 +29,7 @@ export function mountPeople(root, sect, p) {
     guard.set(s.guard ?? 'warn'); hide.set(!!s.filter); resume.set(s.resume !== false); follow.set(cam?.settings?.watch?.enabled !== false);
     const fresh = pr.t && Date.now() / 1000 - pr.t < 3;
     const cell = (v, l) => h('div', { class: 'stat' }, h('b', null, v), h('span', null, l));
-    status.replaceChildren(cell(!cam?.source ? '–' : fresh && pr.present ? 'yes' : 'no', 'Person at the board'),
+    status.replaceChildren(cell(!cam?.source ? '–' : fresh && pr.present ? 'yes' : 'no', 'Something in front'),
       cell(fresh && pr.present ? `${fmt(pr.since ?? 0, 0)} s` : '–', 'for'),
       cell(pr.paused_by_person ? 'paused' : s.guard === 'protect' ? 'on' : s.guard === 'off' ? 'off' : 'warns', 'Guard'));
     queueBox.hidden = !(pr.queued ?? cam?.queued);
@@ -37,8 +37,8 @@ export function mountPeople(root, sect, p) {
     watchLine.textContent = (WATCH[w.state] ?? '') + (w.state === 'followed' && w.shift_px != null ? ` (${fmt(w.shift_px, 0)} px).` : '');
   }
 
-  root.append(sect('8 People at the board',
-    p('Outline and skeleton of anyone in front of the board show up in the live view. "Protect": no job starts while someone stands there, a running job pauses, and a job can wait to start once the board is free.'),
+  root.append(sect('8 Objects at the board',
+    p('Anything in front of the board (a person, a ladder ...) is outlined live; the largest gets a skeleton. "Protect": no job starts while the board is blocked, a running job pauses, and a job can wait to start once it is free.'),
     guard.el, status, queueBox, hide.el, resume.el),
   sect('9 Camera moved?',
     p('Aligning the board stores a reference picture. If the camera moves (also between two starts), the alignment follows it.'),

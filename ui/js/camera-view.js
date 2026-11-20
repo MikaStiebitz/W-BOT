@@ -134,15 +134,16 @@ export function mountCameraView(root) {
       }
     }
     const pr = store.get('presence');
-    if (pr?.outline && Date.now() / 1000 - pr.t < 2) {          // person: outline and skeleton
+    if (pr?.outline && Date.now() / 1000 - pr.t < 2) {          // objects at the board: outlines, skeleton of the largest
       ctx.fillStyle = pr.present ? 'rgba(255,80,160,.18)' : 'rgba(255,255,255,.08)';
-      ctx.strokeStyle = '#ff50a0'; ctx.lineWidth = 2; path(pr.outline, true); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = '#ff50a0'; ctx.lineWidth = 2;
+      for (const o of pr.outlines ?? [pr.outline]) { path(o, true); ctx.fill(); ctx.stroke(); }
       ctx.strokeStyle = '#ffe14d'; ctx.lineWidth = 2.5; ctx.beginPath();
       for (const [a, b2, c, d] of pr.skeleton ?? []) { ctx.moveTo(...T(a, b2)); ctx.lineTo(...T(c, d)); }
       ctx.stroke();
       if (pr.present && pr.bbox) {
         const [x, y] = T(pr.bbox[0], pr.bbox[1]);
-        ctx.font = '600 13px system-ui'; ctx.fillStyle = '#ff50a0'; ctx.fillText(pr.guard === 'protect' ? 'Person: machine waits' : 'Person', x, Math.max(14, y - 6));
+        ctx.font = '600 13px system-ui'; ctx.fillStyle = '#ff50a0'; ctx.fillText(pr.guard === 'protect' ? 'Board blocked: machine waits' : 'Object', x, Math.max(14, y - 6));
       }
     }
     const tr = store.get('camTrack');

@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import os
 import threading
 import time
 from pathlib import Path
@@ -30,7 +31,9 @@ if TYPE_CHECKING:
     from ..machine import Machine
 
 log = logging.getLogger(__name__)
-CAMERA_FILE = Path(__file__).resolve().parent.parent.parent / "config" / "state" / "camera.json"
+# Camera state lives next to the machine state; WBOT_STATE_DIR moves it (side servers, tests).
+_STATE_DIR = Path(os.environ.get("WBOT_STATE_DIR") or Path(__file__).resolve().parent.parent.parent / "config" / "state")
+CAMERA_FILE = _STATE_DIR / "camera.json"
 
 DEFAULTS: dict[str, Any] = {
     "source": {"kind": "none", "index": 0, "url": "", "width": 1920, "height": 1080, "fps": 30},

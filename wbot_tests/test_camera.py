@@ -352,3 +352,24 @@ def test_drawing_area_follows_the_motors():
     off = deep_update(Config(), {"geometry": {"anchor_left": [270.0, 1087.0], "anchor_right": [828.0, 1083.0]}})
     x0, y0, x1, y1 = suggest_area(off)["rect"]
     assert 270 <= x0 and x1 <= 828 and abs((x0 + x1) / 2 - 549) < 40   # between the motors
+
+
+def test_exposure_change_is_not_an_object_and_roi_limits_detection():
+    m, svc, cam = _guard_rig()
+    try:
+        empty = cam.render((), None)
+        for _ in range(10):
+            svc.presence.update(cam.render((), None))
+        for _ in range(6):                                   # webcam re-exposes: whole picture brighter
+            st = svc.presence.update(np.clip(cam.render((), None) * 1.15, 0, 255).astype(np.uint8))
+        assert not st["present"]
+        # something outside the watched area (here: the left third of the picture) is ignored
+        roi = np.array([[700, 0], [1920, 0], [1920, 1080], [700, 1080]], float)
+        cam.person = (100.0, 400.0)                          # in front of the left board edge -> left in the image
+        for _ in range(4):
+            st = svc.presence.update(cam.render((), None), roi=roi)
+        assert not st["present"], st.get("bbox")
+        del empty
+    finally:
+        svc.shutdown()
+        m.shutdown()

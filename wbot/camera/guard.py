@@ -87,11 +87,24 @@ class GuardMixin:
             out.append(g.to_image([np.asarray(a) + n, e + n, e - n, np.asarray(a) - n], 30.0))
         return [o for o in out if np.all(np.isfinite(o))]
 
+    def _watch_area(self) -> np.ndarray | None:
+        """The board and a strip around it (image px): only objects there matter."""
+        g = self.geom
+        if g is None:
+            return None
+        b = self.m.cfg.board
+        n = 24
+        xs, ys = np.linspace(-150, b.width_mm + 150, n), np.linspace(-150, b.height_mm + 250, n)
+        ring = ([(x, ys[0]) for x in xs] + [(xs[-1], y) for y in ys] + [(x, ys[-1]) for x in xs[::-1]]
+                + [(xs[0], y) for y in ys[::-1]])
+        q = g.to_image(np.array(ring))
+        return q if np.all(np.isfinite(q)) else None
+
     def _presence_once(self, img: np.ndarray) -> None:
         ppl = self.settings["people"]
         if not ppl["enabled"]:
             return
-        st = self.presence.update(img, self._exclude_polys())
+        st = self.presence.update(img, self._exclude_polys(), roi=self._watch_area())
         st["guard"] = ppl["guard"]
         st["queued"] = self._queued is not None
         st["paused_by_person"] = self._paused_by_person
@@ -105,12 +118,12 @@ class GuardMixin:
                 try:
                     self.m.hold()
                     self._paused_by_person = True
-                    self.m.log("warn", "Person at the board: job paused.")
+                    self.m.log("warn", "Something is in front of the board: job paused.")
                 except MachineError as exc:
                     log.warning("pause for person failed: %s", exc.message)
             elif ppl["guard"] in ("warn", "protect") and running and now - self._people_warn_t > 30:
                 self._people_warn_t = now
-                self.m.log("warn", "Careful: a person is at the board while the machine draws.")
+                self.m.log("warn", "Careful: something is in front of the board while the machine draws.")
             return
         if now - self.presence.last_seen < CLEAR_S:
             return
@@ -138,7 +151,7 @@ class GuardMixin:
     def check_clear(self, body: dict | None = None) -> None:
         """Called before a job starts. ``protect`` refuses while someone stands at the board."""
         if self.settings["people"]["guard"] == "protect" and self.person_present() and not (body or {}).get("force"):
-            raise MachineError("Someone is standing at the board. The job does not start while a person is in front of it "
+            raise MachineError("Something is in front of the board. The job does not start while the board is blocked "
                                "(start it when free, or turn the guard off in the Camera tab).", "person_present", 409)
 
     def queue_job(self, body: dict) -> dict[str, Any]:
