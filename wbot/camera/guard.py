@@ -21,6 +21,7 @@ from .watch import CameraWatch, carry_points
 log = logging.getLogger(__name__)
 CLEAR_S = 3.0              # nobody seen for this long = free
 WATCH_EVERY_S = 2.0
+MAX_QUEUED = 50           # waiting jobs (live drawing sends many small ones)
 
 
 class GuardMixin:
@@ -30,7 +31,7 @@ class GuardMixin:
         self.watch_state: dict = {"state": "none"}
         self._watch_t = 0.0
         self._paused_by_person = False
-        self._queued: dict | None = None
+        self._queued: list[dict] = []          # jobs waiting for a free board, started one after another
         self._people_warn_t = 0.0
         c = self.settings.get("calib")
         if c and self.watch.load(tuple(c["image_size"])):
@@ -106,7 +107,8 @@ class GuardMixin:
             return
         st = self.presence.update(img, self._exclude_polys(), roi=self._watch_area())
         st["guard"] = ppl["guard"]
-        st["queued"] = self._queued is not None
+        st["queued"] = bool(self._queued)
+        st["queued_count"] = len(self._queued)
         st["paused_by_person"] = self._paused_by_person
         self.m._emit({"type": "presence", "data": st})
         jobs = self.m.jobs
@@ -135,8 +137,8 @@ class GuardMixin:
                     self.m.log("info", "Board free again: job continues.")
                 except MachineError as exc:
                     log.warning("resume after person failed: %s", exc.message)
-        if self._queued is not None and not running:
-            body, self._queued = self._queued, None
+        if self._queued and not running:
+            body = self._queued.pop(0)
             try:
                 self.m.start_job(body)
                 self.m.log("info", "Board free: waiting job started.")
@@ -158,10 +160,13 @@ class GuardMixin:
         if not isinstance(body, dict) or not (body.get("pattern") or body.get("drawing")):
             raise MachineError("No job given.", "bad_request", 400)
         self.m._jobs().resolve(body)                 # validate now, not when the board is free
-        self._queued = dict(body)
-        self.m.log("info", "Job waits until the board is free.")
-        return {"queued": True}
+        if len(self._queued) >= MAX_QUEUED:
+            raise MachineError("Too many jobs are already waiting for the board.", "queue_full", 409)
+        self._queued.append(dict(body))
+        if len(self._queued) == 1:
+            self.m.log("info", "Job waits until the board is free.")
+        return {"queued": True, "count": len(self._queued)}
 
     def cancel_queue(self) -> dict[str, Any]:
-        self._queued = None
+        self._queued = []
         return {"queued": False}

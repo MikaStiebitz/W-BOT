@@ -403,7 +403,7 @@ class CameraService(ToolsMixin, TrackingMixin, GuardMixin):
         out = {"settings": copy.deepcopy(self.settings), "source": src.info() if src else None,
                "calibrated": g is not None, "geometry": g.to_json() if g else None, "geometry_error": self.geom_error,
                "view_rect": list(rect), "lens_views": len(self.lens_views), "track": self.track,
-               "watch": self.watch_state, "presence": self.presence.state, "queued": self._queued is not None,
+               "watch": self.watch_state, "presence": self.presence.state, "queued": bool(self._queued), "queued_count": len(self._queued),
                "coverage": g.coverage((0.0, 0.0, self.m.cfg.board.width_mm, self.m.cfg.board.height_mm)) if g else []}
         return out
 

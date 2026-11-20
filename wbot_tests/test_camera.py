@@ -292,11 +292,13 @@ def test_guard_blocks_job_and_starts_queued_job_when_free():
             m.start_job(body)
         assert ei.value.code == "person_present"
         svc.queue_job(body)
+        assert svc.queue_job(body)["count"] == 2       # live drawing queues many small jobs: none may be lost
         cam.person = None
         for _ in range(8):
             svc._presence_once(cam.render((), None))
             svc.presence.last_seen -= 10            # pretend 10 s passed
         assert m.jobs and m.jobs.job and m.jobs.job["state"] in ("planning", "running", "done")
+        assert len(svc._queued) <= 1
         m.cancel()
     finally:
         svc.shutdown()
