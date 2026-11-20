@@ -25,30 +25,31 @@ export function mountAnchors(root, sect, p, view) {
     paint();
   }
   function stopEdit() { editing = false; view.edit(null); paint(); }
+  const preview = () => store.set({ anchorPreview: result && !result.applied ? { left: result.anchor_left, right: result.anchor_right, rect: result.area?.rect ?? null } : null });
 
   findBtn.addEventListener('click', () => run(findBtn, async () => {
     try { const r = await api.cameraMotors(); startEdit(r.image_points); }
     catch { startEdit(configPoints()); }       // the message came as a toast; continue by hand
   }));
   handBtn.addEventListener('click', () => startEdit(configPoints()));
-  cancelBtn.addEventListener('click', stopEdit);
+  cancelBtn.addEventListener('click', () => { result = null; preview(); stopEdit(); });
   measBtn.addEventListener('click', () => run(measBtn, async () => {
     const pts = view.editPoints();
     if (!pts || pts.length < 2) { toast('Please set both points.', 'error'); return; }
     const [a, b] = pts[0][0] <= pts[1][0] ? pts : [pts[1], pts[0]];
     result = await api.cameraAnchors({ left: a, right: b });
     result.points = [a, b];
-    paint();
+    preview(); paint();
   }));
   applyBtn.addEventListener('click', () => run(applyBtn, async () => {
     const r = result;
-    const ok = await confirmDialog({ title: 'Apply anchors?', text: `Left anchor ${xy(r.config_left)} → ${xy(r.anchor_left)} mm, right ${xy(r.config_right)} → ${xy(r.anchor_right)} mm. All drawings are then corrected for this position; the firmware stays unchanged. Check the allowed drawing area afterwards and fine-tune with the precise calibration.`, ok: 'Apply' });
+    const ok = await confirmDialog({ title: 'Apply anchors?', text: `Left anchor ${xy(r.config_left)} → ${xy(r.anchor_left)} mm, right ${xy(r.config_right)} → ${xy(r.anchor_right)} mm.${r.area ? ` The drawing area becomes x ${fmt(r.area.rect[0], 0)}–${fmt(r.area.rect[2], 0)}, y ${fmt(r.area.rect[1], 0)}–${fmt(r.area.rect[3], 0)} mm (green in the live view; adjustable in the settings).` : ''} The firmware stays unchanged.`, ok: 'Apply' });
     if (!ok) return;
     const res = await api.cameraAnchors({ left: r.points[0], right: r.points[1], apply: true });
     if (res.config) store.set({ config: res.config });
     toast('Anchors applied and saved.', 'ok');
     result = { ...res, points: r.points, applied: true };
-    stopEdit();
+    preview(); stopEdit();
   }));
 
   function configPoints() {
@@ -77,7 +78,8 @@ export function mountAnchors(root, sect, p, view) {
       cell(xy(r.anchor_left), `Left anchor (config ${xy(r.config_left)})`),
       cell(xy(r.anchor_right), `Right anchor (config ${xy(r.config_right)})`),
       cell(`${fmt(r.distance_mm, 1)} mm`, `Anchor distance (config ${fmt(r.config_distance_mm, 1)})`),
-      cell(`± ${fmt(r.uncertainty_mm, 1)} mm`, 'Accuracy, roughly')));
+      cell(`± ${fmt(r.uncertainty_mm, 1)} mm`, 'Accuracy, roughly'),
+      cell(r.area ? `x ${fmt(r.area.rect[0], 0)}–${fmt(r.area.rect[2], 0)}, y ${fmt(r.area.rect[1], 0)}–${fmt(r.area.rect[3], 0)}` : '–', 'Drawing area that fits')));
     out.append(h('p', { class: 'muted', style: { fontSize: '14px' } }, `Off from the configuration: left ${fmt(r.deviation_mm[0], 1)} mm, right ${fmt(r.deviation_mm[1], 1)} mm.`));
     for (const w of r.warnings ?? []) out.append(h('div', { class: 'note warn' }, w));
     if (r.applied) out.append(h('div', { class: 'note ok' }, 'Applied. For the last millimetres run the precise calibration below.'));

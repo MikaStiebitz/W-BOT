@@ -51,6 +51,16 @@ class ToolsMixin:
         out["patch"] = {"geometry": {"anchor_left": out["anchor_left"], "anchor_right": out["anchor_right"]},
                         "firmware": {"anchor_left": [float(v) for v in cfg.fw_anchor_left],
                                      "anchor_right": [float(v) for v in cfg.fw_anchor_right]}}
+        # the allowed drawing area that fits these anchors (applied together with them)
+        from ..config import deep_update
+        from ..drawarea import suggest_area
+        try:
+            area = suggest_area(deep_update(cfg, {"geometry": out["patch"]["geometry"]}))
+            out["area"] = area
+            out["patch"]["board"] = area["margins"]
+        except (ValueError, Exception) as exc:  # noqa: BLE001 - invalid geometry or nothing usable
+            out["area"] = None
+            out["warnings"].append(f"No usable drawing area found for these motor positions ({exc}).")
         return out
 
     def apply_anchors(self, left_px, right_px, z: float | None = None) -> dict:

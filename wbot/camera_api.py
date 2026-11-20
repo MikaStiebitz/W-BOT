@@ -10,6 +10,7 @@
     DELETE /api/camera/calibrate            -> info
     POST   /api/camera/auto-setup           -> {board (applied), motors (measured, not applied), errors}
     GET    /api/camera/motors/suggest       -> {image_points, board_points}  (motor bodies, not applied)
+    GET    /api/drawing-area/suggest        -> {rect, margins} largest usable area for the configured anchors
     POST   /api/camera/anchors {left:[u,v], right:[u,v], z_mm?, apply?} -> measured anchors vs config (+ config)
     POST   /api/camera/queue-job {job body}  -> {queued}  (starts once nobody stands at the board) ; DELETE cancels
     POST   /api/camera/lens/capture {cols, rows} | /lens/compute {square_mm} ; DELETE /api/camera/lens
@@ -129,6 +130,17 @@ def register_camera_routes(app: FastAPI, m, svc: CameraService) -> None:
     @app.post("/api/camera/auto-setup")
     async def cam_auto_setup():
         return await run(svc.auto_setup)
+
+    @app.get("/api/drawing-area/suggest")
+    async def drawing_area():
+        from .drawarea import suggest_area
+
+        def go():
+            try:
+                return suggest_area(m.cfg)
+            except ValueError as exc:
+                raise MachineError(str(exc), "not_found", 422) from exc
+        return await run(go)
 
     @app.get("/api/camera/motors/suggest")
     async def cam_motors():

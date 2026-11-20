@@ -217,6 +217,9 @@ def test_motors_found_and_anchors_measured():
         assert math.dist(res["anchor_left"], (260, 1078)) < 3 and math.dist(res["anchor_right"], (825, 1086)) < 3, res
         assert res["deviation_mm"][0] > 200 and res["warnings"]
         assert res["patch"]["firmware"]["anchor_left"] == list(m.cfg.fw_anchor_left)
+        # the drawing area that fits these motors is proposed (and applied) together with them
+        x0, y0, x1, y1 = res["area"]["rect"]
+        assert 260 < x0 < 400 and 690 < x1 < 830 and res["patch"]["board"]["margin_left_mm"] == round(x0, 1)
     finally:
         svc.shutdown()
         m.shutdown()
@@ -339,3 +342,13 @@ def test_one_click_auto_setup():
     finally:
         svc.shutdown()
         m.shutdown()
+
+
+def test_drawing_area_follows_the_motors():
+    from wbot.config import deep_update
+    from wbot.drawarea import suggest_area
+    x0, y0, x1, y1 = suggest_area(Config())["rect"]
+    assert x0 < 150 and x1 > 1350 and y1 > 700                 # motors at the corners: nearly the whole board
+    off = deep_update(Config(), {"geometry": {"anchor_left": [270.0, 1087.0], "anchor_right": [828.0, 1083.0]}})
+    x0, y0, x1, y1 = suggest_area(off)["rect"]
+    assert 270 <= x0 and x1 <= 828 and abs((x0 + x1) / 2 - 549) < 40   # between the motors

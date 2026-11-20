@@ -71,17 +71,31 @@ export function mountCameraView(root) {
       ctx.drawImage(bmp, cr.x * s, cr.y * s, cr.w * s, cr.h * s, 0, 0, W, Hh);
     }
     const cam = store.get('camera'), g = cam?.geometry, cfg = store.get('config');
-    if (overlay && g && cfg && !edit) drawOverlay(g, cfg);
+    if (overlay && g && cfg) { ctx.globalAlpha = edit ? 0.45 : 1; drawOverlay(g, cfg); ctx.globalAlpha = 1; }
     if (edit) drawEdit();
   }
 
   function drawOverlay(g, cfg) {
     const b = cfg.board, st = store.get('state');
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    const label = (text, color, x, y) => { const q = toImage(g, x, y); if (!q) return; const [px, py] = T(...q);
+      ctx.font = '600 12px system-ui'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.strokeText(text, px + 4, py - 5); ctx.fillStyle = color; ctx.fillText(text, px + 4, py - 5); };
     ctx.strokeStyle = '#ff8c00'; ctx.lineWidth = 2; path(polyToImage(g, [[0, 0], [b.width_mm, 0], [b.width_mm, b.height_mm], [0, b.height_mm], [0, 0]]));
     ctx.stroke();
+    label('Board', '#ff8c00', 0, b.height_mm);
     const sr = st?.limits?.safe_rect;
-    if (sr) { ctx.setLineDash([6, 5]); ctx.strokeStyle = '#ffd24d'; ctx.lineWidth = 1.4; path(polyToImage(g, [[sr[0], sr[1]], [sr[2], sr[1]], [sr[2], sr[3]], [sr[0], sr[3]], [sr[0], sr[1]]])); ctx.stroke(); ctx.setLineDash([]); }
+    const rectPoly = (r) => polyToImage(g, [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]], [r[0], r[1]]]);
+    if (sr) {                                                    // allowed drawing area: tinted, always visible
+      ctx.fillStyle = 'rgba(255,210,77,.10)'; path(rectPoly(sr), true); ctx.fill();
+      ctx.setLineDash([6, 5]); ctx.strokeStyle = '#ffd24d'; ctx.lineWidth = 1.6; path(rectPoly(sr)); ctx.stroke(); ctx.setLineDash([]);
+      label('Drawing area', '#ffd24d', sr[0], sr[3]);
+    }
+    const ap = store.get('anchorPreview');                       // measured motors, not applied yet
+    if (ap) {
+      if (ap.rect) { ctx.setLineDash([8, 5]); ctx.strokeStyle = '#3ddc84'; ctx.lineWidth = 2.2; path(rectPoly(ap.rect)); ctx.stroke(); ctx.setLineDash([]); label('New drawing area', '#3ddc84', ap.rect[0], ap.rect[1]); }
+      const z = store.get('camera')?.settings?.anchor_z_mm ?? 41;
+      for (const a of [ap.left, ap.right]) { const q = toImage(g, a[0], a[1], z); if (q) { const [x, y] = T(...q); ctx.strokeStyle = '#3ddc84'; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.arc(x, y, 9, 0, 7); ctx.stroke(); } }
+    }
     const az = store.get('camera')?.settings?.anchor_z_mm ?? 41;
     ctx.font = '600 12px system-ui';
     for (const [i, a] of [cfg.geometry.anchor_left, cfg.geometry.anchor_right].entries()) {   // anchors as configured
@@ -99,6 +113,8 @@ export function mountCameraView(root) {
         ctx.globalAlpha = 0.85; path(s.points.map(([x, y]) => toImage(g, x, y))); ctx.stroke();
       }
       ctx.globalAlpha = 1;
+      const bb = pv.bounds;
+      if (Array.isArray(bb) && bb.length === 4) label('Preview', '#ff3df2', bb[0], bb[3]);
     }
     const ac = store.get('autocal');
     for (const p of ac?.points ?? []) {
@@ -189,7 +205,7 @@ export function mountCameraView(root) {
   canvas.addEventListener('pointerup', end); canvas.addEventListener('pointercancel', end);
 
   store.on(['camera', 'config'], () => { layout(); invalidate(); });
-  store.on(['camTrack', 'preview', 'autocal', 'state', 'presence'], invalidate);
+  store.on(['camTrack', 'preview', 'autocal', 'state', 'presence', 'anchorPreview'], invalidate);
   layout();
   return {
     start: () => loop.start(), stop: () => loop.stop(),
