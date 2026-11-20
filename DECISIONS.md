@@ -452,3 +452,671 @@ flat area. A red disc comes out as a red disc rather than a thin red ring.
 
 Also new: `WBBOT_SIM_TIMESCALE` speeds the API server's simulator up for
 development (60 = sixty times real time). It has no effect on real transports.
+
+## D-027 — The board shipped with MKS stock firmware, not FluidNC
+
+First contact with the real controller, 2026-08-07. `$I` answered:
+
+```
+[PRODUCER:MKS DLC32]  [V2.2.6(8M.H35.20241121)]  [VER:1.1h.2024112101:]
+[MSG:Using machine:MKS DLC32]
+```
+
+That is the MKS factory firmware — a Grbl-ESP32 derivative speaking the Grbl
+1.1h protocol with a compiled-in machine definition. No `config.yaml`, no
+`$CD`, no wallplotter kinematics, three axes, and `$32=1` (laser mode). The
+whole project assumes FluidNC, so this was not a configuration gap but a
+different firmware.
+
+Convenient side effect: stock firmware is plain Cartesian, so `X` drives the
+left motor directly. The bench test of the X stepper ran on it unmodified —
+`$100=100` steps/mm makes 32 mm exactly one revolution at 1/16 — which is
+what the commissioning config (D-023) was built to achieve.
+
+**Flashed FluidNC v3.9.9**, not the newer v4.0.4. 4.0 is a major bump whose
+key names we have not verified, and it was two days old; 3.9.9 is the mature
+end of the 3.x line and matches the schemas we already had. The stock 8 MB
+image is backed up at `backup/mks-dlc32-stock-v2.2.6-8M.bin` so this is
+reversible.
+
+## D-028 — Getting a DLC32 V2.1 into download mode
+
+Two hours of the flash went into this, so it is written down.
+
+The board has **no BOOT or EN buttons** and its auto-download circuit does not
+reach GPIO0. Measured across 20+ reset variants (both DTR/RTS polarities,
+hold times to 2 s): EN is pullable, but the ROM reports `boot:0x13`
+(`SPI_FAST_FLASH_BOOT`) every time. Bit `0x10` of that value is GPIO0, and it
+never cleared.
+
+What actually works:
+
+1. **Ground GPIO0 externally.** It is exposed as `SDA` on the I2C header —
+   `# SDA 0 / SCL 4` in the official DLC32 config. `SCL` is gpio.4 and useless
+   here. Jumper `SDA`–`GND` and leave it in for the whole flash.
+2. **GPIO0 low alone is not enough.** That yields `boot:0xb`
+   (`HSPI_FLASH_BOOT`); the ESP32 also wants GPIO2 low. On this board GPIO2 is
+   what DTR actually reaches — asserting DTR flips bit `0x08`, which is why
+   the ordinary classic reset sequence is right once GPIO0 is jumpered.
+3. **24 V must be on.** The USB/CH340 is powered from the 24 V rail, not the
+   USB bus: with the supply off the board does not enumerate at all.
+4. **921600 baud drops mid-transfer** on this CH340 ("Serial data stream
+   stopped"). 460800 is stable; the flasher steps down automatically.
+
+Pulling the stepper drivers and motors changed nothing, contrary to the
+common advice — recorded because it cost time.
+
+## D-029 — FluidNC names the kinematics block after its C++ class
+
+The brief warned that these keys drift between releases. They do, and the
+failure is silent. FluidNC 3.9.9 answered our 3.7-style config with
+
+```
+[MSG:ERR: Ignored key wall_plotter]
+[MSG:INFO: Kinematic system: Cartesian]
+```
+
+and then ran happily as a Cartesian machine. Nothing else in the boot log
+complained; a machine configured this way accepts every command and puts
+every coordinate in the wrong place.
+
+The registered name is `WallPlotter`, taken from
+`KinematicsFactory::InstanceBuilder<WallPlotter> registration("WallPlotter")`
+in the v3.9.9 source. The inner keys (`left_axis`, `left_anchor_x`, …) never
+changed. `SCHEMAS` gained a `3.9` entry and it is now the default;
+`KINEMATICS_KEYS` holds one spelling per release line and `verify_keys()`
+derives the `$CD` comparison from the schema instead of a hardcoded literal.
+The CLI's `--schema` default followed a stale `"3.7"` literal and now tracks
+`DEFAULT_SCHEMA`.
+
+Same source confirms D-002's premise: `WallPlotter::transform_cartesian_to_motors`
+computes `hypot(dx, dy)` per belt, so the firmware really does use the naive
+model and the tangent correction belongs on the host side.
+
+**Also fixed: the `i2so` block was missing entirely.** We declared
+`I2S_STATIC` and used `I2SO.n` pins without ever naming the three GPIOs that
+clock the shift register (`gpio.16`/`gpio.21`/`gpio.17`). FluidNC would have
+fallen back to defaults for another board — config loads, no error, motors
+never move. Verified against `official/MKS_DLC32_21_XYZ.yaml` and confirmed in
+the boot log: `I2SO BCK:gpio.16 WS:gpio.17 DATA:gpio.21`.
+
+Current state: config uploaded over XMODEM (`$Xmodem/Receive=config.yaml`),
+boot log clean, `Kinematic system: WallPlotter`, four axes, `Idle`.
+
+## D-030 — Servo axes need `positive_direction: false`, or nothing moves
+
+Found with a real MG90S on the TTL connector (signal `gpio.32`, 5 V and GND
+taken from the X− endstop header — the TTL connector itself carries 12/24 V).
+
+FluidNC turns an axis position into a pulse width in `RcServo::set_location`:
+
+```cpp
+servo_pulse_len = mapConstrain(servo_pos,
+    limitsMinPosition(axis), limitsMaxPosition(axis),
+    _min_pulse_cnt, _max_pulse_cnt);
+```
+
+and `Limits.cpp` derives those bounds as
+
+```cpp
+return (!homing || homing->_positiveDirection) ? mpos - maxtravel : mpos;
+```
+
+`positive_direction` defaults to **true**, so a servo axis declared with
+`max_travel_mm: 180` lands on `(-180, 0)`. Every angle wbbot sends is positive
+— pen `0`/`20`, revolver `30`/`90`/`150` — so `mapConstrain` clamps all of
+them to the same 2000 µs endpoint. Neither servo would ever have moved.
+
+The failure is invisible from the host: the controller accepts the move,
+reports `MPos` at the commanded angle, and returns `ok`. Only the pulse width
+is wrong, and nothing reports pulse widths. The boot log is the only place it
+shows: `Axis A (-180.000,0.000)`.
+
+Fixed in the generator, not in `machine.yaml`: `_SERVO_HOMING` sets
+`positive_direction: false` for both servo axes, giving `(0, 180)`. Confirmed
+on the machine — the boot log now reads `Axis Z (0.000,180.000)` and
+`Axis A (0.000,180.000)`, and the slot angles map to 1167 / 1500 / 1833 µs as
+intended.
+
+This also corrects the premise recorded in D-006 and repeated in
+`machine.yaml`: the claim was that FluidNC axes "cannot travel negative
+without homing", so the range was shifted positive. The opposite is true — the
+default range *is* negative, and the shift is what broke it. The shift is
+still right, but it needs the direction flag to mean anything.
+
+## D-031 — The pen lift has a mechanical end; the axis range is not it
+
+The revolver can be driven anywhere in its arc without consequence. The pen
+lift drives a linkage that bottoms out, and past that something breaks. So the
+limit has to be real, not advisory, and it has to hold during calibration and
+manual jogging too.
+
+**The axis range does not protect anything.** `max_travel_mm` only scales the
+mapping: shrinking the Z axis to 0..90 makes `Z90` mean 2000 us, and 2000 us is
+the same mechanical stop it always was. The G-code label changes, the horn
+does not.
+
+**The pulse window is the only hard limit.** `RcServo::set_location` clamps
+with `mapConstrain(pos, limitsMin, limitsMax, _min_pulse_cnt, _max_pulse_cnt)`,
+so `min_pulse_us`/`max_pulse_us` bound the physical travel no matter what is
+commanded — jog, calibration, MCP tool, or a typo in a hand-written file.
+Narrowing that window to the safe arc is the protection; everything else is a
+convenience on top of it.
+
+For a servo whose 1000-2000 us window spans `T` degrees, a safe arc from `S` to
+`S+X` degrees is `min = 1000 + (1000/T)*S`, `max = 1000 + (1000/T)*(S+X)`.
+`T` is **not** assumed: MG90S units vary between roughly 90 and 180 degrees for
+that window, so it is measured with the linkage detached.
+
+Software backstop, in `PenServoConfig`:
+
+* `limit_min` / `limit_max` — the mechanical range in axis units, defaulting to
+  the whole axis so existing configs are unchanged.
+* `check_angle()` **raises** rather than clamping. A caller asking for an angle
+  outside the range has a bug, and substituting a different angle hides it
+  until the geometry has already changed.
+* `clamp_angle()` clamps, and is used only by the calibration wizard's jog
+  control, where stopping at the end of travel is what an operator holding a
+  key expects.
+
+Enforced at config load (`up_pos`/`down_pos` must lie inside the limits), in
+the G-code writer, and in `MachineController.set_pen` immediately before the
+line goes out.
+
+**Power-up is the unguarded moment.** On boot FluidNC drives the servo axis to
+its current position — 0, i.e. `min_pulse_us` — before any command of ours
+exists. If the linkage is attached and that endpoint is unsafe, it breaks with
+no software involved. Hence: map the arc with the linkage detached, set the
+window, then attach.
+
+## D-032 — The pen servo is centred and limited to +/-90 deg
+
+Correction to D-031's first attempt, which read "90 degrees each way" as a
+180 degree span and concluded it was the whole travel of a standard servo,
+hence no limit at all. Wrong premise: this servo covers **360 deg** over its
+1000-2000 us window, so +/-90 deg is half of it and a real constraint.
+
+Stated in degrees in `machine.yaml` and converted by `config.py`, so the limit
+cannot be mistranslated by hand:
+
+```
+centre  = (1000 + 2000) / 2            = 1500 us
+us/deg  = (2000 - 1000) / 360          = 2.778 us/deg
+window  = 1500 -/+ 90 * 2.778          = 1250 .. 1750 us
+```
+
+The axis is then made to span **exactly** that arc, `-90 .. +90`, via
+`homing.mpos_mm: -90` with `max_travel_mm: 180`. Two consequences, both
+deliberate:
+
+* Every reachable axis value is inside the safe arc by construction. The safe
+  range is not a second bound sitting inside a wider axis that some code path
+  could forget to apply.
+* **Position 0 is the centre.** FluidNC drives a servo axis to 0 on boot,
+  before any command of ours exists. With the previous 0..180 range that
+  endpoint was `min_pulse_us` — the linkage would have been slammed against a
+  stop at every power-up, with no software involved. The machine confirms it:
+  `Axis Z (-90.000,90.000)` and `MPos` Z resting at `0.000`.
+
+Verified on hardware that the bound holds under abuse: commanding `Z120`,
+`Z180`, `Z-120`, `Z-180` is accepted by FluidNC (soft limits are off, so the
+status report shows the commanded position), but the pulse stays pinned at
+1750 / 1250 us and the horn does not move.
+
+Also corrected here: `servo.pen.output_pin` was `gpio.25` while the servo is
+wired to the Probe connector, `gpio.22`. Nothing was driving that pin at all,
+which would have read as a dead servo.
+
+`limit_min`/`limit_max` may now be negative, and `PenServoConfig` derives the
+pulse window from `full_scale_deg` + `max_deflection_deg` rather than taking
+`min_pulse_us`/`max_pulse_us` literally.
+
+## D-033 — `stepping.idle_ms` must be 255; truncation is refused
+
+`RcServo::set_disable` writes a zero-width pulse, i.e. it cuts the servo signal
+entirely. `stepping.idle_ms` decides when that happens — and it is global, so
+it de-energises the belt steppers at the same time.
+
+`machine.yaml` asked for 5 s. The field is one byte capped at 254 (255 = never),
+so the generator silently clamped 5000 ms to **254 ms**. Consequences:
+
+* the servo lost its signal a quarter second after every move and swung wildly
+  when it came back, which is what "turns 360 degrees and stops randomly"
+  looked like from the outside;
+* the belt steppers would have de-energised mid-job. With a gondola hanging on
+  those belts, that is a drop, not a glitch.
+
+Now `idle_disable: false` (→ `idle_ms: 255`), and a requested delay above
+254 ms raises instead of being truncated. Silent unit truncation is exactly the
+class of bug this project keeps hitting; the generated file just read
+`idle_ms: 254` and looked deliberate.
+
+## D-034 — The fitted pen servo is continuous rotation and cannot be used
+
+Confirmed on the bench: held at 1250 µs the horn rotates continuously. A
+continuous-rotation servo interprets pulse width as **speed and direction**,
+not angle — 1500 µs is stop, anything else runs until the pulse changes.
+
+FluidNC has only a positional servo driver. `RcServo` sets a pulse width and
+assumes the horn holds there; there is no feedback and nothing to close the
+loop with. The pulse window from D-031/D-032 bounds the *speed* of such a
+servo, not its angle, so the mechanical guarantee it was supposed to provide
+does not exist. This is not configurable around — the part is wrong for the
+job. A pen lift has to hold "on the board" and "clear" repeatably.
+
+**A test that reported the opposite was wrong, and worth recording.** Five
+cycles of `Z10` (1528 µs) held one second each returned the horn to its start,
+which read as positional behaviour. 1528 µs is only 28 µs off neutral and sits
+inside the servo's deadband (typically ±30–50 µs) — the horn never moved at
+all. "Did not move" was misread as "returned accurately". A discriminating test
+has to drive well outside the deadband; amplitude was the flaw, not the idea.
+
+Both servo pins are set to `NO_PIN` until a positional servo is fitted, and the
+generator now **omits a servo axis entirely** when it has no pin. Declaring an
+`rc_servo` with `output_pin: NO_PIN` is not ignored: FluidNC logs "RC Servo
+disabled: No output pin", marks the whole configuration invalid, and then
+refuses every motion command with `error:9` — so silencing one servo locked the
+whole machine.
+
+`full_scale_deg: 360.0` in `machine.yaml` is still unverified. It was inferred
+from the symptom that turned out to be the D-033 signal cut, so it rests on a
+cause that did not exist. It must be measured against a positional servo before
+any degree figure in that file means degrees at the horn.
+
+## D-035 — Timed control for the continuous-rotation pen servo (stopgap)
+
+Positional servos are on order; until they arrive the pen lift has to work
+with the continuous-rotation unit fitted (D-034). Built as asked, with the
+limits stated rather than smoothed over.
+
+`wbbot/core/continuous_servo.py` turns "move the pen N degrees" into a burst:
+command an off-neutral pulse, hold it for `N / measured_deg_per_s`, return to
+neutral. Speed is measured per direction — the two are never equal on a real
+unit.
+
+**The estimate is an interval, not a number.** Every burst widens `[lo, hi]` by
+the speed uncertainty, and a move is refused when the *pessimistic* edge would
+leave the band, never when the midpoint would. A midpoint test passes happily
+while the true angle is already past the stop; the interval test errs towards
+stopping early, which is the only useful bias when the failure mode is broken
+parts.
+
+**Measured reach, pinned by a test: seven pen cycles.** At ±25 % uncertainty a
+20° burst adds 5° of spread, a full up-down cycle adds 10°, and a ±90° band is
+gone after seven. Halving the uncertainty gives fourteen. A drawing has
+hundreds of pen cycles, so dead reckoning *alone* cannot carry a job — and the
+honest conclusion is that it should stop the machine rather than keep
+extrapolating.
+
+**What makes it usable is that a plotter has a physical reference: the board.**
+`reference_overdrive_deg` drives the pen down with more rotation than the
+estimate needs, so the pen reaches the surface wherever in the interval it
+actually was, and the mechanism defines the position instead of the clock. The
+interval then legitimately collapses, every stroke, and the seven-cycle wall
+disappears. The referencing move deliberately skips the budget check: it ends
+at a known position by construction, so refusing it would strand the machine
+at the moment it is recovering.
+
+This requires a pen mount compliant enough to absorb the overdrive. A
+continuous servo delivers near-stall torque at any speed, so a rigid linkage
+takes all of it. With `reference_overdrive_deg: 0` referencing is off and the
+servo stops after a few cycles — correct behaviour, not a regression.
+
+Bursts shorter than 40 ms are refused outright: three G-code lines through the
+serial link and FluidNC's planner carry low-millisecond jitter, so a 15 ms
+dwell means nothing.
+
+None of this is a substitute for a positional servo. `summary()` reports
+`measured: false` so no caller can mistake the estimate for a reading.
+
+## D-036 — A timed burst is not a rectangle
+
+Symptom from the bench: at a 70 us offset a **50 ms** burst turned the horn
+90 degrees. That would be 1800 deg/s, well past anything an MG90S can do, so
+the time was wrong rather than the servo.
+
+Two causes, both ours.
+
+**The axis ramp.** A burst is `G1 Z<offset>` / `G4 P<dwell>` / `G1 Z0`, and the
+two `G1` moves take time during which the pulse is *already* off neutral and
+the servo already turning. The servo axis had `max_rate_mm_per_min` set from
+`servo.feed_units_min` (3000 units/min = 50 units/s), so a 25-unit step took
+half a second in each direction. Measured against a bare dwell: **1058 ms of
+ramp** around a 200 ms dwell. The dwell was a tenth of the actual pulse.
+
+Fixed by treating the axis rate as a *ceiling* rather than a speed. "Moving" a
+servo axis only rewrites a PWM value; the horn's speed is the servo's own
+business, so the ceiling is now 600000 units/min with matching acceleration,
+and bursts command that feed explicitly rather than the pen feed. Re-measured:
+**69 ms**, a factor of fifteen.
+
+**The remainder is constant, not proportional.** 69 ms of edge is the same
+whether the dwell is 50 ms or 500 ms — it is roughly FluidNC's 20 ms rc_servo
+update on each edge. So the model is
+
+```
+rotation = edge_deg + deg_per_s * dwell
+```
+
+and the dwell for a wanted angle is `(angle - edge_deg) / deg_per_s`. Two
+measurements at **different** dwells separate the terms; samples all taken at
+one dwell cannot, and the calibrator says so rather than assuming the edge
+away. This is also why the naive model overshot short moves so badly: at a
+50 ms dwell the constant term dominated.
+
+Consequences worth naming:
+
+* `smallest_move_deg()` — nothing below the edge contribution is reachable,
+  because even a zero dwell still ramps out and back. Asking for less is an
+  impossible move, not a small one, and it is refused as such.
+* The uncertainty is now the residual against the fitted line, not the spread
+  of raw `deg/s` figures. Those legitimately differ between a short and a long
+  burst on a perfectly consistent servo, so the old measure called good data
+  noisy.
+
+**Also found while measuring:** `$Xmodem/Receive` writes `config.yaml` but
+FluidNC keeps running the old one until it resets. Two measurements were taken
+against a config that had been uploaded but not loaded, and they agreed
+exactly — which is what exposed it. Always reboot and read the boot log after
+an upload; that is the only proof the file is in effect.
+
+## D-037 — Serial writes must be serialised; pyserial on Windows is not thread-safe
+
+Every request failed with `serial write failed: Write timeout` while
+standalone scripts on the same port worked perfectly, which pointed away from
+the board and at us.
+
+pyserial's Windows backend keeps **one** `OVERLAPPED` structure per port and
+reuses it for every write. Two concurrent writes therefore corrupt each
+other's state and one returns short — which pyserial reports as
+`SerialTimeoutException('Write timeout')`, even though nothing timed out. The
+transport wrote via `asyncio.to_thread` from whichever task happened to be
+sending, and there are always at least two: the status poller and whatever is
+issuing commands. So this was a race we hit constantly, not a hypothetical.
+
+Fixed with an `asyncio.Lock` around the write. Reads need no lock — they use a
+separate structure — so the reader thread still runs alongside.
+
+Confirmed on hardware: 25 concurrent requests mixing status polls and bursts,
+zero write timeouts, link still up.
+
+Two things this had been mistaken for earlier, both wrong:
+
+* a wedged controller — the board answered `<Idle>` immediately when probed
+  directly, while the server was still reporting write timeouts;
+* modem-control wiring — real on this board (DTR/RTS drive the reset circuit)
+  and worth declaring explicitly, but not the cause here.
+
+## D-038 — A pen test that works on a continuous servo
+
+The existing pen test commands an axis position, which on a
+continuous-rotation servo means "turn at this speed until told otherwise" — it
+runs away instead of lifting. `/api/calibration/servo-timing/pen-test` drives
+the same movement as a pair of timed bursts instead, and refuses outright
+until both directions are measured, because a burst duration cannot be worked
+out from an unmeasured servo.
+
+## D-039 — Nothing may park a continuous servo at an absolute position
+
+The pen ran away during a "Stift-Hub testen" click. Not a slip by the
+operator: the ordinary pen-lift test was left reachable while a
+continuous-rotation servo was fitted. It sends `G1 Z<up_pos>`, and on such a
+servo an axis position is a **speed** — the horn spins and keeps spinning
+after the command ends. A timed-burst test had been added below it, but the
+dangerous button was never removed, which is a design failure rather than a
+missing warning.
+
+`servo.pen.drive_mode: continuous | positional` now says which servo is
+actually fitted, and `PenServoConfig.check_positionable()` refuses any value
+other than the neutral pulse when it is continuous. The refusal lives in the
+config object, below the REST API, the MCP tools, the G-code writer and
+`MachineController.set_pen`, so no caller can route around it — the previous
+arrangement had exactly one guarded path and one unguarded one.
+
+Only `neutral_pos` (the centre of the pulse window, i.e. stop) is permitted,
+because that is the single command that does not mean "keep turning".
+
+**The e-stop order was wrong too.** It sent `feed_hold` before `soft_reset`.
+A feed hold only freezes the planner; the pulse width already on the wire
+stays put, so on a continuous servo the horn keeps turning through the hold.
+The reset is what stops it — FluidNC re-initialises and drives every servo
+axis to position 0, the centre of the window. Reset now goes first; both are
+single realtime bytes, so neither waits on the planner.
+
+The UI hides the positional pen test entirely when the servo is continuous and
+points at the burst test instead, rather than leaving a button that fails with
+an error after the fact.
+
+`tests/conftest.py` forces the fixture back to `positional`: which servo is
+bolted on today is a fact about the hardware, not about the plotter being
+built, and leaving it continuous turns most of the suite into an assertion
+that the machine cannot draw. The guard has its own tests that opt in.
+
+## D-040 — Recovering from an e-stop
+
+The stop worked; carrying on afterwards did not. Three separate faults, each
+found by running the cycle rather than reading the code.
+
+**The reset order.** D-039 put `soft_reset` before `feed_hold`, reasoning that
+a hold does not stop a servo. True, but irrelevant: both are realtime bytes
+milliseconds apart, so either order stops the machine. What matters is the
+state left behind — a hold issued *after* the reset survives it, and FluidNC
+does not answer `$X` while held. So the stop worked and the machine could then
+never be cleared. Reset goes last.
+
+**`$X` into a rebooting controller.** A reset takes about a second and a half,
+and anything sent meanwhile is discarded, so the unlock was simply lost and
+the caller waited out its own timeout. `wait_until_responsive()` now waits for
+a **fresh** status report first; `wait_for_status` could not be used because it
+is satisfied by the report that arrived before the reset.
+
+**An alarm cancelling its own cure.** `ALARM:3` (reset while in motion) is
+normal for an e-stop. It failed the pending `$X` — the command that would have
+cleared it — so recovery worked exactly once and never again. Alarms reported
+while an unlock is in flight are now understood as the alarm being cleared.
+
+Also: `HTTPException(409, str(exc))` produced `{"detail": ""}` for
+`asyncio.TimeoutError`, whose string form is empty. An error report with no
+information in it is its own bug; all 29 sites now go through `_detail()`.
+
+Verified on hardware: five consecutive stop-and-clear cycles, all clean.
+
+## D-041 — A soft reset does not neutralise a servo
+
+The assumption in D-039 — "the reset re-initialises FluidNC, which drives
+every servo axis to position 0" — is **wrong**, and it is why the pen servo
+kept running away through every e-stop.
+
+FluidNC keeps machine position across a soft reset. Measured directly: after
+a reset the status still read `MPos:0.000,0.000,20.000`. The Z axis was still
+at 20, so the servo was handed the same 1556 µs it had before, and on a
+continuous-rotation servo that pulse is a *speed*. The horn resumed turning
+the instant the controller came back.
+
+The stop now parks the servos explicitly, and afterwards: the reset empties
+the planner, and only then does a single move execute immediately rather than
+queueing behind whatever was running. If parking fails, `last_error` says so —
+"STOPPED, BUT A SERVO COULD NOT BE PARKED … Cut the power."
+
+While the wrong servo is fitted the firmware config is generated with
+`--servos none`, so neither servo pin is driven at all. That is the only state
+in which this servo genuinely cannot turn, and it is where the machine now
+sits.
+
+## D-042 — MCP tools for hardware bring-up
+
+Everything needed to bring this machine up was done through throwaway scripts,
+each of which had to take the serial port away from whatever else held it.
+Sixteen new tools move that work into the MCP server, so the port stays in one
+place and the rules stay attached to the operation:
+
+`list_ports`, `controller_info`, `read_boot_log`, `send_gcode`,
+`generate_config`, `upload_config`, `verify_config`, plus the
+continuous-servo set (`servo_timing_state`, `servo_settings`, `servo_burst`,
+`servo_record`, `servo_pen_test`, `servo_save_timing`).
+
+Two of them encode lessons that cost hours:
+
+* `upload_config` **reboots and returns the boot log**. FluidNC keeps running
+  the previous configuration until it resets, so an upload without one leaves
+  the machine behaving exactly as before while the file on disk says
+  otherwise. Two measurements were taken against a config in that state and
+  agreed perfectly, which is how it was found.
+* `read_boot_log` exists because the boot log is the *only* place a rejected
+  key appears. A status report from a machine running the wrong kinematics
+  looks perfectly healthy.
+
+46 tools, every one covered by a test that calls it with no arguments at all
+— the worst case a model can produce — and asserts it returns JSON rather
+than raising, and that a refusal always says why.
+
+## D-043 — Errors are answers
+
+Three separate faults, one shape: a refusal that reached the operator as
+something meaningless.
+
+* `HTTPException(409, str(exc))` on an `asyncio.TimeoutError` produced
+  `{"detail": ""}`. All 29 sites now go through `_detail()`, which falls back
+  to the exception type.
+* An unhandled `ValueError`, `TimeoutError` or `ConnectionLost` surfaced as
+  HTTP 500. "This pen servo is a continuous-rotation unit" is a perfectly good
+  answer; delivered as *Internal Server Error* it says nothing and looks like
+  a crash. Handled centrally now, so a new endpoint cannot forget.
+* `verify_config` returned `ok: false` with `error: None`.
+
+## D-044 — A machine at the origin must still be movable
+
+`move_to` checked the whole path against the safe area, including from the
+current position. A controller powers up believing it is at machine zero —
+the board corner, which both the margin and the tension limit exclude — so
+every move was refused as "the path from (0, 0) to … leaves the safe area".
+The machine could not be moved at all until it was already somewhere it could
+not get to.
+
+A move that *starts* outside is now allowed as a recovery move and logged as
+one. The destination is still checked, so it can only be towards safety, and
+a move starting inside is still path-checked in full.
+
+## D-045 — An emergency stop must return promptly
+
+Parking the servos after the stop retried the unlock three times, five seconds
+apart, so the stop blocked its caller for up to sixteen seconds. The bytes
+that stop the machine have already gone out by then; everything after is
+follow-up. It is now time-boxed to `Machine.PARK_BUDGET_S`, and the unlock
+inside it gets a single attempt because `clear_alarm` will do it properly
+afterwards.
+
+The retry itself moved into `driver.unlock()`, which is where it belongs: the
+race it works around — `$X` against the controller's boot banner, read
+(correctly) as "the controller restarted" and failing the line in flight — is
+inherent to unlocking after a reset, so every caller needs it.
+
+Also: parking only targets axes the controller actually has. `machine.yaml`
+describes the wiring, but the firmware config may deliberately omit a servo,
+and commanding a missing axis just earns `error:20`. The status report gives
+the truth for free — `MPos` carries one figure per configured axis.
+
+Verified with `scripts/smoke_api.py`: 42 endpoint checks against the real
+machine, five consecutive clean passes.
+
+## D-046 — Unlocking is judged by the machine, not by the receipt
+
+Recovery failed on the first stop after every server start, reproducibly,
+three cold starts in a row, and worked from then on. Two wrong fixes were
+tried before the right one, and both are worth recording because they were
+plausible.
+
+The race: `$X` goes out just after a reset, and the controller's boot banner
+lands while it is in flight. The banner is correctly read as "the controller
+restarted", which fails everything pending -- including the line that was
+clearing the alarm.
+
+**First attempt: wait for a settled controller.** `wait_until_responsive` was
+made to require a quiet spell since the last banner. It did not help, because
+on the *first* reset of a session no banner has ever been seen, so "quiet
+since the last one" is trivially true. That is exactly why the fault was
+first-time-only.
+
+**Second attempt: wait for the banner of this reset.** Anchoring the check to
+the reset we issued made things worse: every reset then paid the grace period,
+which slowed the stop enough to push other calls into their timeouts. Reverted.
+
+**What works: stop insisting on the acknowledgement.** The goal is a usable
+machine, not an acked `$X`. When the ack is lost, `unlock()` now asks the
+controller for its state, and a machine that is no longer in alarm counts as
+unlocked. The ack can go missing for reasons that say nothing about whether
+the alarm cleared; the machine's own answer is the thing that matters.
+
+Verified: six consecutive full passes of `scripts/smoke_api.py` across two
+cold starts, 42/42 each.
+
+**Also fixed in the harness, not the product.** The smoke test fired moves
+without waiting for the machine to stop. Without homing, an e-stop leaves the
+position wherever it was -- often far off the board -- so the recovery move
+that follows is long, and the next command queued behind it until the client
+timed out. That said nothing about the software. It now waits for idle, which
+is what a person does.
+
+## D-047 — The pen works through bursts; refusing was the wrong half
+
+D-039 stopped anything from parking a continuous servo at an absolute
+position, which was right. But it left `set_pen` and the G-code writer simply
+*refusing*, so the plotter could not lift a pen at all — while the burst
+machinery built for exactly this sat unused one module away. Building the
+mechanism and then not routing the ordinary path through it is half a fix.
+
+`Machine.set_pen` and `GCodeWriter.render` now emit a timed burst when the pen
+servo is continuous: pulse off neutral, dwell, back to neutral. The dwell is
+`(lift - edge_deg) / deg_per_s` from the measured parameters, which now live
+in `servo.pen.continuous` (written by the timing calibration and read by
+`PenServoConfig.continuous_params`).
+
+Every burst ends at the neutral pulse. That is not tidiness — neutral is the
+stop pulse, and any other resting value means the horn keeps turning.
+
+**Pen-down is a referencing move** when `reference_overdrive_deg` is set: it
+drives towards the board with more rotation than the estimate needs, so the
+surface defines the position instead of the clock and the accumulated
+uncertainty collapses. Without it the dead reckoning runs out after a handful
+of strokes (D-035), which no drawing survives.
+
+A bug found by looking at the output rather than the code: the referencing
+move derived its direction from the sign of the estimate, which is zero at the
+start — so pen-down and pen-up both went the same way. The direction is a
+property of where the physical stop is, so it is now passed in.
+
+The estimator is **per program**, not per process: a job starts from a known
+pen state, and the drift it accumulates belongs to that job.
+
+Unmeasured, both paths still refuse — but they name the calibration rather
+than just saying no. A G-code file is the worst place for a guess to slip
+through: it runs unattended, and every pen move would be one.
+
+## D-048 — Two hand-tuned bursts beat a fitted model
+
+The timing calibration asked for two dwells per direction so it could separate
+`edge_deg` from `deg_per_s` and then produce *any* angle on demand. The pen
+needs exactly **two** positions. The model was solving a problem nobody had,
+and it showed: a operator with a pulse that visibly produced the right
+movement still could not use it, because the fit wanted a second dwell.
+
+`servo.pen.continuous.down` / `.up` hold one burst each — `offset_us` and
+`duration_s`, entered by hand and used verbatim. This path takes precedence
+over the model, and both `Machine.set_pen` and the G-code writer follow it.
+The fitted model stays for anyone who wants arbitrary angles.
+
+It is also the better check. A continuous servo has no feedback, so the only
+honest verification is watching the horn; "fire this burst, look, adjust" is
+that, while a two-point fit is arithmetic asking to be trusted.
+
+Guards worth keeping: down and up must have **opposite** pulse signs, or they
+turn the horn the same way — refused with that reason. A half-filled pair is
+ignored rather than half-used. And every burst still ends at the neutral
+pulse, because neutral is the stop pulse and any other resting value means the
+horn keeps turning.
+
+**Also fixed:** contradictory measurements computed an uncertainty above 1.0,
+which escaped as a bare `uncertainty must be a fraction below 1.0` from a
+dataclass validator. An uncertainty is a fraction of the speed, so it cannot
+reach 1.0; it is now capped and reported as "these readings disagree", which
+is the actual finding.

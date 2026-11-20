@@ -89,16 +89,47 @@ servo:
   pen:
     axis: Z
     axis_max_travel: 180.0
-    down_pos: 0.0        # pen touches the board
-    up_pos: 20.0         # pen clear of the board
+    # MECHANICAL LIMIT. The horn rests centred and may swing at most
+    # max_deflection_deg to either side; past that the linkage breaks.
+    #
+    # Stated in degrees and converted to a pulse window by config.py, so the
+    # limit cannot be mistranslated by hand:
+    #
+    #   centre = 1500 us,  1000 us / 360 deg = 2.778 us/deg
+    #   +/-90 deg  ->  +/-250 us  ->  1250 .. 1750 us
+    #
+    # That window is the real guarantee. FluidNC clamps its position-to-pulse
+    # mapping to it, so nothing -- jog, calibration, MCP tool or typo -- can
+    # drive the horn further. See DECISIONS.md, D-031.
+    full_scale_deg: 360.0      # what a full 1000-2000 us sweep covers
+    max_deflection_deg: 88.0   # allowed swing to either side of centre (mechanical stop at 82 deg)
+    # The axis therefore spans exactly the safe range, and an axis value reads
+    # as degrees off centre. Position 0 is the centre, which matters because
+    # FluidNC drives the axis to 0 on power-up before any command exists.
+    limit_min: -88.0
+    limit_max: 88.0
+    down_pos: 0.0        # centred; pen touches the board  (tune in the wizard)
+    up_pos: 20.0         # 20 deg off centre, pen clear of the board
     pwm_hz: 50
-    min_pulse_us: 1000
-    max_pulse_us: 2000
-    output_pin: gpio.25
+    # The servo physically fitted right now is a CONTINUOUS ROTATION unit:
+    # pulse width is speed, not angle. Declaring it here makes every path that
+    # would park the pen at an absolute axis position refuse, because on such a
+    # servo that command spins the horn without stopping. Set back to
+    # "positional" once a proper servo is fitted. See DECISIONS D-034, D-039.
+    drive_mode: positional
+    # NOTE: the servo currently fitted here is a CONTINUOUS ROTATION unit and
+    # cannot be driven by FluidNC at all - pulse width is speed, not angle
+    # (DECISIONS D-034). The pin below is the wiring, which is correct; it is
+    # the part that is wrong. Until it is swapped, generate the firmware
+    # config with `wbbot fluidnc-config --no-servos` so nothing drives it.
+    output_pin: gpio.22  # Probe connector; signal only, it is 3.3 V logic
   # --- Servo A: colour revolver (FluidNC A axis) --------------------------
-  # Mechanically -60 / 0 / +60 degrees. FluidNC axes cannot travel negative
-  # without homing, so the range is shifted by +90 deg: 30 / 90 / 150.
-  # See DECISIONS.md, D-006.
+  # Mechanically -60 / 0 / +60 degrees, shifted by +90 so the slots sit at
+  # 30 / 90 / 150 inside a 0..180 axis. The axis really does span 0..180 --
+  # but only because the generated config sets homing.positive_direction to
+  # false. FluidNC's default puts a servo axis on (-180, 0), and then every
+  # angle here clamps to one endpoint while the status report still shows the
+  # commanded position. See DECISIONS.md, D-006 and D-030.
   revolver:
     axis: A
     axis_max_travel: 180.0
@@ -106,15 +137,26 @@ servo:
     pwm_hz: 50
     min_pulse_us: 1000
     max_pulse_us: 2000
-    output_pin: gpio.32
+    output_pin: gpio.32  # TTL connector, signal pin only
   # Feedrate used for pure servo-axis moves (axis units per minute).
   feed_units_min: 3000.0
-  # Cut PWM when idle so the MG90S do not buzz and heat up.
+  # MUST stay false on this machine.
+  #
+  # FluidNC's stepping.idle_ms is global: it de-energises the belt steppers as
+  # well as the servos, and a wall plotter hangs its gondola on those belts.
+  # It is also a one-byte field capped at 254 ms, so "disable after a few
+  # seconds" cannot be expressed at all -- the generator now refuses rather
+  # than truncating. Cutting servo PWM (RcServo::set_disable writes a
+  # zero-width pulse) also makes the horn swing wildly when the signal
+  # returns. See DECISIONS.md, D-033.
+  #
+  # The original intent -- stop the MG90S buzzing and heating between moves --
+  # is real but secondary: a pen lift has to hold its position.
   # Handled firmware-side via stepping.idle_ms in the generated FluidNC config
   # (there is no portable G-code for it — see DECISIONS.md, D-007).
   # If your firmware build accepts an explicit command, put it here and it is
   # appended at the end of every job.
-  idle_disable: true
+  idle_disable: false
   idle_disable_after_s: 5.0
   idle_disable_gcode: ""
 

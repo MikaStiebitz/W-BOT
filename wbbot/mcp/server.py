@@ -57,6 +57,100 @@ _BOX = {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems":
 
 #: ``(tool_name, description, json_schema_properties, required)``
 TOOL_SPECS: list[tuple[str, str, dict, list[str]]] = [
+    # -- hardware bring-up -------------------------------------------------
+    ("list_ports",
+     "Serial ports visible to the host. No port at all usually means the "
+     "controller has no 24 V: the DLC32 powers its USB chip from the supply, "
+     "not from the USB bus.",
+     {}, []),
+    ("controller_info",
+     "Firmware identification ($I) and the current status report. Use this to "
+     "confirm which firmware is actually running before trusting anything "
+     "else.",
+     {}, []),
+    ("read_boot_log",
+     "Reboot the controller and return everything it reports while starting. "
+     "This is the ONLY proof that a configuration is in effect: an uploaded "
+     "config does nothing until the next reset, and a config with a rejected "
+     "key still yields a machine that answers every command with the wrong "
+     "kinematics.",
+     {"settle_s": _num("Seconds to listen after the reset.", 6.0)}, []),
+    ("send_gcode",
+     "Send raw G-code or $-commands and report each reply. For bring-up and "
+     "diagnosis only: nothing here is checked against the safe area.",
+     {"lines": {"type": "array", "items": {"type": "string"},
+                "description": "Lines to send, in order."},
+      "timeout_s": _num("Per-line timeout.", 30.0)},
+     ["lines"]),
+    ("generate_config",
+     "Render the FluidNC configuration for this machine without sending it.",
+     {"schema": {"type": "string",
+                 "description": "FluidNC schema, e.g. '3.9'. Defaults to the "
+                                "current one."},
+      "servos": {"type": "string", "enum": ["both", "pen", "revolver", "none"],
+                 "default": "both",
+                 "description": "Which servo axes to emit. A dropped axis "
+                                "leaves its pin undriven."},
+      "commissioning": {"type": "boolean", "default": False,
+                        "description": "Drop the kinematics so each motor can "
+                                       "be tested on its own axis."}},
+     []),
+    ("upload_config",
+     "Generate the configuration, send it over XMODEM, reboot, and return the "
+     "boot log as proof it was accepted.",
+     {"schema": {"type": "string", "description": "FluidNC schema."},
+      "servos": {"type": "string", "enum": ["both", "pen", "revolver", "none"],
+                 "default": "both"},
+      "commissioning": {"type": "boolean", "default": False},
+      "reboot": {"type": "boolean", "default": True,
+                 "description": "Leave true. Without a reboot the controller "
+                                "keeps running the previous configuration."}},
+     []),
+    ("verify_config",
+     "Dump the controller's running configuration ($CD) and diff the "
+     "load-bearing keys against what we would generate.",
+     {"schema": {"type": "string", "description": "FluidNC schema."}}, []),
+    # -- continuous-rotation servo ----------------------------------------
+    ("servo_timing_state",
+     "Measurements of the continuous-rotation pen servo so far, the fitted "
+     "model, and what is still missing. A burst turns edge_deg + deg_per_s * "
+     "dwell; both terms are measured, never assumed.",
+     {}, []),
+    ("servo_settings",
+     "Adjust the burst parameters. Changing the pulse offset discards the "
+     "measurements, because a speed measured at one offset says nothing about "
+     "another.",
+     {"pulse_offset_us": _num("Microseconds off neutral. Smaller is slower "
+                              "and therefore finer.", None),
+      "budget_deg": _num("The horn may never be believed to be outside "
+                         "+/-this.", None),
+      "reference_overdrive_deg": _num(
+          "Extra rotation when driving to the physical reference (the board). "
+          "0 disables referencing, and the servo then stops working after a "
+          "handful of cycles.", None)},
+     []),
+    ("servo_burst",
+     "Run one timed burst so a human can observe how far the horn turned.",
+     {"direction": {"type": "integer", "enum": [-1, 1]},
+      "duration_s": _num("Dwell in seconds. Below 40 ms the planner jitter "
+                         "dominates and the burst is refused.", 0.25)},
+     ["direction", "duration_s"]),
+    ("servo_record",
+     "Record an observed rotation. Two DIFFERENT dwells per direction are "
+     "required: samples all taken at one dwell cannot separate the constant "
+     "edge term from the proportional speed term.",
+     {"direction": {"type": "integer", "enum": [-1, 1]},
+      "duration_s": _num("The dwell that was used.", None),
+      "measured_deg": _num("Observed rotation in degrees, always positive.",
+                           None)},
+     ["direction", "duration_s", "measured_deg"]),
+    ("servo_pen_test",
+     "Lift the pen and set it back down using timed bursts. Refuses until "
+     "both directions are measured.",
+     {"lift_deg": _num("Lift in degrees.", 20.0)}, []),
+    ("servo_save_timing",
+     "Merge the fitted servo parameters into calibration.yaml.",
+     {}, []),
     # -- state -------------------------------------------------------------
     ("get_status",
      "Current plotter state: position, pen, colour, job progress, errors.",

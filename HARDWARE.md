@@ -330,21 +330,83 @@ das ist eine Messfrage, keine Theoriefrage.
 
 ---
 
-## Was hier nicht verifiziert ist
+## FluidNC flashen
 
-Drei Dinge stammen aus der Dokumentation und nicht von deinem Board. Alle drei
-haben einen Prüfbefehl:
+Das Board kommt ab Werk mit der **MKS-Firmware** (Grbl 1.1h, `[PRODUCER:MKS
+DLC32]`), nicht mit FluidNC. Die kann keine Wallplotter-Kinematik und hat
+keine `config.yaml`. Sie muss ersetzt werden — siehe DECISIONS D-027.
+
+Der DLC32 V2.1 hat **keine BOOT- und keine EN-Taste**, und seine
+Auto-Download-Schaltung erreicht `GPIO0` nicht. Ohne den folgenden Handgriff
+kommt der Chip nicht in den Download-Modus, egal welche Reset-Sequenz man
+probiert (D-028 listet die Messungen).
+
+**1. `GPIO0` brücken.** `GPIO0` liegt als `SDA` auf dem **I2C-Header** —
+`SDA` und `GND` verbinden, Jumper stecken lassen. `SCL` ist `gpio.4` und
+nützt nichts.
+
+**2. 24 V einschalten.** Der USB-Chip hängt am 24-V-Rail, nicht am USB-Bus:
+ohne Netzteil erscheint gar kein COM-Port.
+
+**3. Flashen**, Layout aus dem mitgelieferten `install-wifi.bat`:
+
+```bash
+esptool --chip esp32 --port COM3 --baud 460800 --before default-reset --after hard-reset write-flash -z --flash-mode dio --flash-freq 80m --flash-size detect 0x1000 wifi/bootloader.bin 0x8000 wifi/partitions.bin 0xe000 common/boot_app0.bin 0x10000 wifi/firmware.bin
+```
+
+Nicht 921600 Baud — der CH340 reißt mitten im Transfer ab.
+
+**4. Brücke entfernen.** Solange `GPIO0` unten liegt, bootet der Chip immer
+wieder in den Download-Modus.
+
+**5. Config hochladen** über XMODEM auf der seriellen Schnittstelle:
+`$Xmodem/Receive=config.yaml`, dann die Datei senden.
+
+Kontrolle: `boot:0x3 (DOWNLOAD_BOOT)` im ROM-Log heißt, der Download-Modus
+sitzt. `boot:0xb` heißt, `GPIO0` ist unten, aber `GPIO2` nicht — dann fehlt
+das `DTR`-Signal in der Reset-Sequenz. `boot:0x13` heißt, die Brücke greift
+nicht.
+
+Vor dem Flashen ein Backup der Werksfirmware, sie ist nicht ohne Weiteres
+nachladbar:
+
+```bash
+esptool --chip esp32 --port COM3 --baud 460800 read-flash 0 0x800000 backup/mks-dlc32-stock.bin
+```
+
+---
+
+## Was hier nicht verifiziert ist
 
 | | Prüfen mit |
 |---|---|
-| **I2SO-Pinbelegung** der Treiber (`I2SO.0/1/2/5/6`). Standard für DLC32 V2.1, aber Revisionen unterscheiden sich. | `$CD` — Abschnitt `axes:` vergleichen |
-| **`wall_plotter`-Schlüsselnamen.** Zwischen FluidNC 3.6 und 3.7 von `wallplotter` zu `wall_plotter` gewandert; deshalb gibt es beide Schemata. | `$CD` bzw. `verify_against_controller()` |
-| **Steckerbelegung der TTL-Klemme.** Auf dem Board-Silkscreen ablesen. | Sichtprüfung vor dem Anstecken |
+| **Steckerbelegung der TTL-Klemme.** Auf dem Board-Silkscreen ablesen. Führt 12/24 V, nicht 5 V. | Sichtprüfung vor dem Anstecken |
+| **Servo-Pins `gpio.25` und `gpio.32`.** Von FluidNC als Ausgänge akzeptiert und im Bootlog bestätigt, aber noch kein Servo drangehängt. | Servo anstecken, `G1 Z…` fahren |
 
-Passt Punkt 1 oder 2 nicht, lädt FluidNC die Datei nicht — und fällt dabei
-**still auf seine eingebauten Defaults zurück**. Das sieht aus, als sei alles
-in Ordnung, fährt die Maschine aber mit der falschen Kinematik. Deshalb `$CD`
-nach jedem Config-Upload.
+Verifiziert am 2026-08-07 gegen FluidNC v3.9.9 auf dem echten Board:
+
+* **I2SO-Pinbelegung** — Bootlog meldet `stepstick Step:I2SO.1 Dir:I2SO.2`,
+  `Step:I2SO.5 Dir:I2SO.6`, `Shared stepper disable I2SO.0`.
+* **`i2so`-Block** — `I2SO BCK:gpio.16 WS:gpio.17 DATA:gpio.21`. Der Block hat
+  in unserem Generator gefehlt; ohne ihn bedeuten die `I2SO.n`-Namen nichts.
+* **Kinematik-Schlüssel** — heißt in 3.9 `WallPlotter`, nicht `wall_plotter`.
+
+Der letzte Punkt ist der gefährlichste: FluidNC meldet bei falschem Namen nur
+eine einzelne `Ignored key`-Zeile und **fährt danach kartesisch weiter**. Die
+Maschine nimmt jeden Befehl an und setzt jede Koordinate falsch. Deshalb nach
+jedem Config-Upload den Bootlog lesen — nicht nur `?` abfragen, der Status
+zeigt den Fehler nicht.
+
+Erwarteter Bootlog ohne Beanstandung:
+
+```
+[MSG:INFO: Configuration file:config.yaml]
+[MSG:INFO: Kinematic system: WallPlotter]
+[MSG:INFO: Axis count 4]
+```
+
+Keine `[MSG:ERR:`-Zeile. Erscheint eine, ist die Config nicht so geladen, wie
+sie dasteht.
 
 ---
 

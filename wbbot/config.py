@@ -315,14 +315,133 @@ class MotionConfig:
 
 @dataclass(frozen=True)
 class PenServoConfig:
+    """The pen lift.
+
+    Unlike the revolver, this servo drives a linkage with a hard mechanical
+    end: driven past it, something breaks. ``limit_min``/``limit_max`` are that
+    end, expressed in axis units (1 unit = 1 degree of horn rotation), and
+    every angle that reaches the machine is checked against them by
+    :meth:`check_angle`.
+
+    Those bounds are a *software* backstop. The guarantee that actually holds
+    is the pulse window: FluidNC clamps its position-to-pulse mapping to
+    ``min_pulse_us``/``max_pulse_us``, so a window narrowed to the safe arc
+    cannot be exceeded by any command from any source -- jog, calibration, MCP
+    tool or typo. Keep the two consistent; see DECISIONS.md D-031.
+    """
+
     axis: str
     axis_max_travel: float
     down_pos: float
     up_pos: float
+    limit_min: float
+    limit_max: float
     pwm_hz: int
     min_pulse_us: int
     max_pulse_us: int
     output_pin: str
+    drive_mode: str = "positional"
+    #: Measured burst behaviour, present once the servo has been calibrated.
+    #: Without it a continuous servo cannot be driven at all: the dwell for a
+    #: wanted angle is (angle - edge_deg) / deg_per_s, and both terms are
+    #: measurements. See wbbot.core.continuous_servo.
+    continuous: dict | None = None
+
+    def direct_bursts(self) -> dict | None:
+        """The two hand-tuned bursts, if they have been set.
+
+        ``{"down": {"offset_us": .., "duration_s": ..}, "up": {...}}``.
+
+        This is the simple path and it takes precedence over the fitted model.
+        A pen has two positions, so two known-good bursts are the whole
+        requirement; the model exists to produce arbitrary angles, which
+        nothing here asks for. It is also verifiable by watching the horn
+        rather than by trusting arithmetic.
+        """
+        if not self.is_continuous or not self.continuous:
+            return None
+        bursts = {}
+        for name in ("down", "up"):
+            entry = self.continuous.get(name)
+            if not isinstance(entry, dict):
+                return None
+            try:
+                offset = float(entry["offset_us"])
+                duration = float(entry["duration_s"])
+            except (KeyError, TypeError, ValueError):
+                return None
+            if duration <= 0 or offset == 0:
+                return None
+            bursts[name] = {"offset_us": offset, "duration_s": duration}
+        return bursts
+
+    def continuous_params(self):
+        """:class:`ContinuousServoParams`, or None if not measured yet."""
+        if not self.is_continuous or not self.continuous:
+            return None
+        from .core.continuous_servo import ContinuousServoParams
+        fields = {k: v for k, v in self.continuous.items()
+                  if k not in ("down", "up")}
+        if not fields:
+            return None
+        try:
+            return ContinuousServoParams(**fields)
+        except (TypeError, ValueError) as exc:
+            raise ConfigError(
+                f"servo.pen.continuous is not usable: {exc}") from exc
+
+    @property
+    def is_continuous(self) -> bool:
+        """True when the fitted servo reads pulse width as speed, not angle."""
+        return self.drive_mode == "continuous"
+
+    @property
+    def neutral_pos(self) -> float:
+        """Axis value at the centre of the pulse window.
+
+        On a continuous servo this is the *only* safe resting value: it is the
+        stop pulse. Anything else is a command to keep turning.
+        """
+        return (self.limit_min + self.limit_max) / 2.0
+
+    def check_positionable(self, value: float, what: str = "pen angle") -> float:
+        """Guard every path that parks the pen at an absolute axis position.
+
+        A continuous-rotation servo has no such thing as a position. Sending it
+        one does not place the horn there, it spins the horn forever — which is
+        exactly what happened when the ordinary pen-lift test was left reachable
+        with one of these fitted (DECISIONS D-039). So the refusal lives here,
+        below the API, the MCP tools and the G-code writer, rather than in each
+        of them.
+        """
+        if self.is_continuous and abs(value - self.neutral_pos) > 1e-9:
+            raise ValueError(
+                f"{what} {value:.2f}: this pen servo is a continuous-rotation "
+                f"unit, so an axis position is a speed command and would turn "
+                f"the horn without stopping. Pen moves have to go through the "
+                f"timed-burst path instead -- see Machine.set_pen -- which "
+                f"needs servo.pen.continuous, written by the servo timing "
+                f"calibration. Only the neutral pulse ({self.neutral_pos:.1f}) "
+                f"may be commanded directly, because it is the stop pulse.")
+        return self.check_angle(value, what)
+
+    def check_angle(self, value: float, what: str = "pen angle") -> float:
+        """Return ``value``, or raise if it would drive the linkage too far.
+
+        Deliberately raises rather than clamping: a caller asking for an angle
+        outside the mechanical range has a bug, and silently substituting a
+        different one hides it until the geometry has already changed.
+        """
+        if not (self.limit_min - 1e-9 <= value <= self.limit_max + 1e-9):
+            raise ValueError(
+                f"{what} {value:.2f} is outside the pen servo's mechanical "
+                f"range [{self.limit_min:.2f}, {self.limit_max:.2f}] -- "
+                f"driving the lift past it can break the linkage")
+        return float(value)
+
+    def clamp_angle(self, value: float) -> float:
+        """Nearest angle inside the mechanical range, for interactive jogging."""
+        return float(min(max(value, self.limit_min), self.limit_max))
 
     @classmethod
     def from_dict(cls, d: dict) -> "PenServoConfig":
@@ -331,19 +450,80 @@ class PenServoConfig:
         if axis not in ("X", "Y", "Z", "A", "B", "C"):
             raise ConfigError(f"{w}.axis: must be one of XYZABC, got {axis!r}")
         travel = _num(_req(d, "axis_max_travel", w), f"{w}.axis_max_travel", minimum=1.0)
-        down = _num(_req(d, "down_pos", w), f"{w}.down_pos", minimum=0.0, maximum=travel)
-        up = _num(_req(d, "up_pos", w), f"{w}.up_pos", minimum=0.0, maximum=travel)
+        # Absent limits mean the whole axis, which is the old behaviour.
+        # They may be negative: a servo that rests centred is best described by
+        # a range like -90..+90, so an axis value reads as degrees of
+        # deflection and the rest position is plain 0.
+        limit_min = _num(d.get("limit_min", 0.0), f"{w}.limit_min",
+                         minimum=-travel, maximum=travel)
+        limit_max = _num(d.get("limit_max", travel), f"{w}.limit_max",
+                         minimum=-travel, maximum=travel)
+        if limit_max - limit_min < 1e-9:
+            raise ConfigError(
+                f"{w}: limit_max ({limit_max}) must be above limit_min "
+                f"({limit_min})")
+        down = _num(_req(d, "down_pos", w), f"{w}.down_pos",
+                    minimum=limit_min, maximum=limit_max)
+        up = _num(_req(d, "up_pos", w), f"{w}.up_pos",
+                  minimum=limit_min, maximum=limit_max)
         if abs(up - down) < 1e-9:
             raise ConfigError(f"{w}: up_pos and down_pos must differ")
+        mode = str(d.get("drive_mode", "positional")).lower()
+        if mode not in ("positional", "continuous"):
+            raise ConfigError(
+                f"{w}.drive_mode: expected 'positional' or 'continuous', "
+                f"got {mode!r}")
+        min_us, max_us = cls._pulse_window(d, w)
         return cls(
             axis=axis, axis_max_travel=travel, down_pos=down, up_pos=up,
+            limit_min=limit_min, limit_max=limit_max,
             pwm_hz=_int(d.get("pwm_hz", 50), f"{w}.pwm_hz", minimum=1, maximum=500),
-            min_pulse_us=_int(d.get("min_pulse_us", 1000), f"{w}.min_pulse_us",
-                              minimum=100, maximum=20000),
-            max_pulse_us=_int(d.get("max_pulse_us", 2000), f"{w}.max_pulse_us",
-                              minimum=100, maximum=20000),
+            min_pulse_us=min_us, max_pulse_us=max_us,
             output_pin=str(d.get("output_pin", "NO_PIN")),
+            drive_mode=mode,
+            continuous=(dict(d["continuous"])
+                        if isinstance(d.get("continuous"), dict) else None),
         )
+
+    @staticmethod
+    def _pulse_window(d: dict, w: str) -> tuple[int, int]:
+        """The pulse window, preferably derived from the mechanical limit.
+
+        Writing ``min_pulse_us``/``max_pulse_us`` by hand invites the mistake
+        of stating a limit in degrees and then translating it wrongly. If
+        ``max_deflection_deg`` is given, the window is *computed* from the
+        horn's centre instead: the servo starts centred and may swing at most
+        that far to either side.
+
+            centre  = (full_scale_min_us + full_scale_max_us) / 2
+            us/deg  = (full_scale_max_us - full_scale_min_us) / full_scale_deg
+            window  = centre -/+ max_deflection_deg * us/deg
+
+        FluidNC clamps its position-to-pulse mapping to that window, so it is a
+        physical bound rather than a check something could skip.
+        """
+        deflection = d.get("max_deflection_deg")
+        if deflection is None:
+            return (_int(d.get("min_pulse_us", 1000), f"{w}.min_pulse_us",
+                         minimum=100, maximum=20000),
+                    _int(d.get("max_pulse_us", 2000), f"{w}.max_pulse_us",
+                         minimum=100, maximum=20000))
+
+        fs_min = _num(d.get("full_scale_min_us", 1000.0), f"{w}.full_scale_min_us",
+                      minimum=100.0, maximum=20000.0)
+        fs_max = _num(d.get("full_scale_max_us", 2000.0), f"{w}.full_scale_max_us",
+                      minimum=100.0, maximum=20000.0)
+        if fs_max - fs_min < 1.0:
+            raise ConfigError(f"{w}: full_scale_max_us must exceed full_scale_min_us")
+        fs_deg = _num(_req(d, "full_scale_deg", w), f"{w}.full_scale_deg",
+                      minimum=1.0, maximum=3600.0)
+        swing = _num(deflection, f"{w}.max_deflection_deg",
+                     minimum=0.5, maximum=fs_deg / 2.0)
+
+        centre = (fs_min + fs_max) / 2.0
+        us_per_deg = (fs_max - fs_min) / fs_deg
+        return (int(round(centre - swing * us_per_deg)),
+                int(round(centre + swing * us_per_deg)))
 
 
 @dataclass(frozen=True)

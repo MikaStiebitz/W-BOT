@@ -201,14 +201,19 @@ def test_servo_tuner_endpoint(client):
 # fluidnc config
 # ----------------------------------------------------------------------
 
-def test_fluidnc_config_download(client):
+def test_fluidnc_config_download(client, cfg):
     response = client.get("/api/fluidnc-config?schema=3.7")
     assert response.status_code == 200
     text = response.text
     assert "VERIFY BEFORE FLASHING" in text
+    # The endpoint was asked for schema 3.7, so it must use 3.7's spelling of
+    # the kinematics block rather than whatever the current default is.
     assert "wall_plotter" in text
     assert "rc_servo" in text
-    assert "gpio.25" in text and "gpio.32" in text
+    # Take the pins from the config rather than restating them: hardcoding
+    # them here let a stale gpio.25 survive after the pen moved to gpio.22.
+    assert cfg.servo.pen.output_pin in text
+    assert cfg.servo.revolver.output_pin in text
 
 
 def test_fluidnc_config_older_schema(client):

@@ -773,3 +773,45 @@ code {
   .board-panel { height: 55vh; }
   .side-panel { border-left: none; border-top: 1px solid var(--line); }
 }
+
+/* --- continuous-servo timing calibration ------------------------------ */
+/* Measurements are a list of small facts and a small table of derived
+   numbers; both stay quiet so the warnings above them keep their weight. */
+.servo-timing h4 {
+  margin: 1.1rem 0 0.4rem;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.servo-timing .samples {
+  margin: 0.3rem 0 0;
+  padding-left: 1.1rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.servo-timing .samples strong { color: var(--ink); font-weight: 600; }
+
+.servo-timing table.summary {
+  width: 100%;
+  margin-top: 0.9rem;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+}
+
+.servo-timing table.summary th,
+.servo-timing table.summary td {
+  padding: 0.35rem 0.5rem;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+
+.servo-timing table.summary th {
+  font-weight: 500;
+  color: var(--muted);
+  width: 45%;
+}
+
+.servo-timing table.summary td { font-variant-numeric: tabular-nums; }

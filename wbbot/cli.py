@@ -6,6 +6,7 @@
     wbbot fluidnc-config        generate the firmware configuration
     wbbot draw photo.jpg        trace an image and plot it
     wbbot preview photo.jpg     trace an image and write an SVG
+    wbbot console               raw G-code terminal for hardware bring-up
     wbbot calibrate             run the calibration wizard in the terminal
     wbbot selftest              draw a test pattern through the simulator
 """
@@ -138,14 +139,32 @@ def cmd_fluidnc_config(args: argparse.Namespace) -> int:
         print(f"unknown schema {args.schema!r}; available: "
               f"{', '.join(sorted(SCHEMAS))}", file=sys.stderr)
         return 2
+    commissioning = getattr(args, "commissioning", False)
+    servos = getattr(args, "servos", "both")
     if args.output == "-":
-        print(generate_fluidnc_config(cfg, args.schema))
+        print(generate_fluidnc_config(cfg, args.schema,
+                                      commissioning=commissioning,
+                                      servos=servos))
     else:
-        path = write_fluidnc_config(cfg, args.output, args.schema)
+        path = write_fluidnc_config(cfg, args.output, args.schema,
+                                    commissioning=commissioning,
+                                    servos=servos)
         print(f"written to {path}")
-        print("Verify the marked keys against $CD on the controller before "
-              "flashing.")
+        if servos != "both":
+            print(f"Servo axes emitted: {servos}. Any dropped servo pin is "
+                  f"not driven, so that servo sits limp.")
+        if commissioning:
+            print("COMMISSIONING config: cartesian, no wallplotter kinematics.")
+            print("Do not hang the gondola while this is loaded.")
+        else:
+            print("Verify the marked keys against $CD on the controller before "
+                  "flashing.")
     return 0
+
+
+def cmd_console(args: argparse.Namespace) -> int:
+    from .console import run_console
+    return asyncio.run(run_console(_load(args)))
 
 
 def cmd_preview(args: argparse.Namespace) -> int:
@@ -361,10 +380,29 @@ def build_parser() -> argparse.ArgumentParser:
     info.set_defaults(func=cmd_info)
 
     fluid = sub.add_parser("fluidnc-config", help="generate the FluidNC config")
-    fluid.add_argument("--schema", default="3.7")
+    # Follow the module's default rather than pinning a version here: the
+    # kinematics key name is release-specific, and a stale literal silently
+    # produces a config the controller loads but ignores.
+    from .driver.fluidnc_config import DEFAULT_SCHEMA, SCHEMAS
+    fluid.add_argument("--servos", default="both",
+                       choices=["both", "pen", "revolver", "none"],
+                       help="which servo axes to emit; a dropped axis leaves "
+                            "its pin undriven so that servo sits limp "
+                            "(NO_PIN would invalidate the whole config and "
+                            "lock the machine out)")
+    fluid.add_argument("--schema", default=DEFAULT_SCHEMA,
+                       choices=sorted(SCHEMAS),
+                       help=f"FluidNC config schema (default: {DEFAULT_SCHEMA})")
+    fluid.add_argument("--commissioning", action="store_true",
+                       help="drop the wallplotter kinematics so single motors "
+                            "can be tested on their own axis")
     fluid.add_argument("-o", "--output", default=None,
                        help="output path, or '-' for stdout")
     fluid.set_defaults(func=cmd_fluidnc_config)
+
+    console = sub.add_parser(
+        "console", help="interactive G-code terminal for hardware bring-up")
+    console.set_defaults(func=cmd_console)
 
     preview = sub.add_parser("preview", help="trace an image to an SVG")
     preview.add_argument("image")

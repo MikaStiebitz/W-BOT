@@ -30,8 +30,19 @@ def machine_yaml() -> Path:
 
 @pytest.fixture
 def cfg(machine_yaml) -> MachineConfig:
-    """Pristine machine config, ignoring any local calibration.yaml."""
-    return load_config(machine_yaml, calibration_path=ROOT / "does-not-exist.yaml")
+    """Pristine machine config, ignoring any local calibration.yaml.
+
+    ``servo.pen.drive_mode`` is forced back to ``positional``. Which servo
+    happens to be bolted on today is a fact about the hardware, not about the
+    plotter being built, and while a continuous-rotation one is fitted the
+    config correctly refuses every pen move — which would turn most of this
+    suite into an assertion that the machine cannot draw. The guard itself is
+    covered by tests/test_continuous_pen_guard.py, which opts into that mode
+    explicitly.
+    """
+    config = load_config(machine_yaml,
+                         calibration_path=ROOT / "does-not-exist.yaml")
+    return config.replace(servo={"pen": {"drive_mode": "positional"}})
 
 
 @pytest.fixture

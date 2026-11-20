@@ -284,6 +284,17 @@ class FluidNCDriver:
         self.status: MachineStatus = MachineStatus()
         self.connected = False
 
+        #: True while "$X" is in flight, so an alarm reported in that window
+        #: is understood as the one being cleared rather than a new fault.
+        self._clearing_alarm = False
+        #: When the controller last announced itself. FluidNC answers
+        #: status requests before it has finished booting, so a fresh
+        #: status report is not proof that it is settled -- the banner
+        #: can still be coming, and it fails whatever is in flight.
+        self._last_banner_time = 0.0
+        #: When we last asked the controller to reset. The banner for that
+        #: reset has to arrive before it can be called settled again.
+        self._reset_at = 0.0
         self._pending: deque[_Pending] = deque()
         self._pending_bytes = 0
         self._slot_free = asyncio.Event()
@@ -442,6 +453,8 @@ class FluidNCDriver:
         if line.startswith("Grbl") or line.startswith("[MSG:"):
             # A banner means the controller reset under us; nothing that is
             # still pending will ever be acknowledged.
+            if line.startswith("Grbl"):
+                self._last_banner_time = time.monotonic()
             if line.startswith("Grbl") and self._pending:
                 self._fail_pending(FluidNCError(
                     "controller reset while lines were in flight"))
@@ -460,6 +473,19 @@ class FluidNCDriver:
 
     def _raise_alarm(self, alarm: GrblAlarm) -> None:
         self._alarm = alarm
+        if self._clearing_alarm:
+            # An alarm arriving while "$X" is in flight is the alarm being
+            # cleared, not a new fault. Failing the pending line on it kills
+            # the very command that would fix it -- observed as an e-stop that
+            # could be recovered once and never again, because the second stop
+            # left ALARM:3 (reset while in motion, which is normal for a stop)
+            # and every "$X" afterwards was aborted by it (DECISIONS D-040).
+            if self.on_alarm is not None:
+                try:
+                    self.on_alarm(alarm)
+                except Exception:  # pragma: no cover
+                    log.exception("on_alarm handler raised")
+            return
         self._fail_pending(alarm)
         if self.on_alarm is not None:
             try:
@@ -494,7 +520,7 @@ class FluidNCDriver:
                 if not self.connected:
                     continue
                 try:
-                    await self.send_realtime(RT_STATUS)
+                    await self.poll_status()
                 except (ConnectionLost, TransportError):
                     return
         except asyncio.CancelledError:  # pragma: no cover
@@ -527,6 +553,41 @@ class FluidNCDriver:
         except asyncio.CancelledError:  # pragma: no cover
             raise
 
+    #: How long after a boot banner the controller counts as settled.
+    SETTLE_AFTER_BANNER_S = 1.0
+
+    async def wait_until_responsive(self, timeout: float = 10.0) -> bool:
+        """Poll until the controller sends a **fresh** status report.
+
+        A soft reset reboots FluidNC. That takes on the order of a second and a
+        half, and anything sent meanwhile is discarded -- so a command issued
+        straight afterwards is simply lost, and its caller then waits out its
+        own timeout for an ``ok`` that can never arrive. Observed exactly that
+        way: ``$X`` after an e-stop failed with an empty ``asyncio.TimeoutError``
+        and left the machine stuck in ESTOP (DECISIONS D-040).
+
+        Freshness is the point. ``wait_for_status`` is satisfied by the report
+        that arrived *before* the reset, which is still sitting in ``status``,
+        so it cannot be used to tell whether the controller has come back.
+        """
+        since = self._last_status_time
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                await self.poll_status()
+            except Exception:
+                return False
+            await asyncio.sleep(0.15)
+            if self._last_status_time <= since:
+                continue
+            # Answering is not the same as being settled: the boot banner can
+            # arrive after the first status report, and it fails everything in
+            # flight when it lands.
+            #
+            if time.monotonic() - self._last_banner_time >= self.SETTLE_AFTER_BANNER_S:
+                return True
+        return False
+
     async def wait_for_status(self, timeout: float = 3.0) -> MachineStatus:
         deadline = time.monotonic() + timeout
         await self.send_realtime(RT_STATUS)
@@ -540,11 +601,20 @@ class FluidNCDriver:
     # sending
     # ------------------------------------------------------------------
 
-    async def send_realtime(self, byte: bytes) -> None:
+    async def send_realtime(self, byte: bytes, *, fatal: bool = True) -> None:
         """Send a realtime byte, bypassing the line queue."""
         if not self.transport.connected:
             raise ConnectionLost("transport is not connected")
-        await self.transport.send_bytes(byte)
+        await self.transport.send_bytes(byte, fatal=fatal)
+
+    async def poll_status(self) -> None:
+        """Ask for a status report, tolerating a write that cannot go out.
+
+        A poll is idempotent and repeated a moment later, so one that fails
+        says nothing about the link -- and treating it as evidence turned a
+        machine merely busy with a long move into a disconnected one.
+        """
+        await self.send_realtime(RT_STATUS, fatal=False)
 
     async def send_line(self, line: str, *, timeout: float = 30.0) -> None:
         """Queue one line and await its ``ok``.
@@ -664,7 +734,7 @@ class FluidNCDriver:
                 raise ConnectionLost("connection lost while waiting for idle")
             if self._alarm is not None:
                 raise self._alarm
-            await self.send_realtime(RT_STATUS)
+            await self.poll_status()
             await asyncio.sleep(poll)
             if self.status.is_idle:
                 idle_streak += 1
@@ -750,15 +820,59 @@ class FluidNCDriver:
 
     async def soft_reset(self) -> None:
         """Ctrl-X: stop immediately and clear the planner."""
+        self._reset_at = time.monotonic()
         await self.send_realtime(RT_SOFT_RESET)
         self._fail_pending(FluidNCError("soft reset issued"))
         self._line_buffer = ""
         await asyncio.sleep(0.05)
 
-    async def unlock(self) -> None:
-        """``$X`` — clear an alarm lock."""
-        self._alarm = None
-        await self.send_line("$X", timeout=5.0)
+    async def unlock(self, attempts: int = 3) -> None:
+        """``$X`` — clear an alarm lock.
+
+        Retries, because unlocking almost always follows a reset and races the
+        controller's boot output. The banner arriving mid-flight is correctly
+        read as "the controller restarted", which fails the very line that was
+        clearing the alarm; and a "$X" that lands earlier still is discarded by
+        a controller that has not finished booting. One attempt made recovery
+        intermittent, which on a recovery path is the same as broken.
+        """
+        last: Exception | None = None
+        for attempt in range(max(attempts, 1)):
+            self._alarm = None
+            self._clearing_alarm = True
+            try:
+                await self.send_line("$X", timeout=5.0)
+                self._alarm = None
+                return
+            except Exception as exc:
+                last = exc
+                log.debug("unlock attempt %d failed: %r", attempt + 1, exc)
+                # The goal is a usable machine, not an acknowledged "$X". The
+                # ack races the controller's boot output and can be lost for
+                # reasons that say nothing about whether the alarm cleared --
+                # so ask the machine instead of insisting on the receipt.
+                if await self._alarm_is_gone():
+                    self._alarm = None
+                    return
+                await asyncio.sleep(0.4)
+            finally:
+                self._clearing_alarm = False
+        if last is not None:
+            raise last
+
+    async def _alarm_is_gone(self, timeout: float = 2.0) -> bool:
+        """Ask the controller whether it is still locked out."""
+        since = self._last_status_time
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                await self.poll_status()
+            except Exception:
+                return False
+            await asyncio.sleep(0.15)
+            if self._last_status_time > since:
+                return not self.status.is_alarm
+        return False
 
     async def home(self) -> None:
         await self.send_line("$H", timeout=120.0)

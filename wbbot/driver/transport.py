@@ -63,8 +63,12 @@ class Transport(ABC):
     # -- io ----------------------------------------------------------------
 
     @abstractmethod
-    async def send_bytes(self, data: bytes) -> None:
-        """Write raw bytes."""
+    async def send_bytes(self, data: bytes, *, fatal: bool = True) -> None:
+        """Write raw bytes.
+
+        ``fatal=False`` marks a write whose failure says nothing about the
+        health of the link, such as a status poll.
+        """
 
     @abstractmethod
     async def read(self, timeout: float | None = None) -> bytes:
@@ -123,6 +127,17 @@ class SerialTransport(Transport):
         self._reader_task: asyncio.Task | None = None
         self._stop = asyncio.Event()
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._write_lock = asyncio.Lock()
+
+    #: How long a single write may block before the link counts as lost.
+    #:
+    #: Generous on purpose. A write blocks while the controller's own buffers
+    #: are full, and they are full for as long as it is busy -- a metre-long
+    #: recovery move takes twenty seconds. At two seconds that congestion was
+    #: read as a dead link and the connection was dropped mid-job, which is a
+    #: far worse failure than waiting. A genuinely dead link still surfaces:
+    #: the reader stops, and the watchdog notices.
+    WRITE_TIMEOUT_S = 30.0
 
     @property
     def description(self) -> str:
@@ -133,10 +148,22 @@ class SerialTransport(Transport):
             import serial  # noqa: PLC0415 - optional at import time
         except ImportError as exc:  # pragma: no cover
             raise TransportError("pyserial is not installed") from exc
+        # Close any handle left from a previous open. Windows refuses a second
+        # open of the same COM port, so a leaked handle turns every later
+        # reconnect into "access denied" -- including the one an e-stop makes.
+        await self._close_serial()
         try:
             self._serial = await asyncio.to_thread(
-                serial.Serial, self.port, self.baudrate, timeout=0.05,
-                write_timeout=2.0)
+                # No hardware flow control, and say so rather than relying on
+                # the defaults: on the MKS DLC32 the modem control lines are
+                # wired to the ESP32's reset circuit, not to a UART. RTS
+                # asserted with DTR deasserted holds EN low, i.e. keeps the
+                # controller in reset -- it then reads nothing, the write
+                # buffer fills, and writes fail with "Write timeout" while the
+                # board looks perfectly healthy to anything else.
+                lambda: serial.Serial(self.port, self.baudrate, timeout=0.05,
+                                      write_timeout=self.WRITE_TIMEOUT_S,
+                                      rtscts=False, dsrdtr=False))
         except Exception as exc:
             raise TransportError(
                 f"cannot open serial port {self.port}: {exc}") from exc
@@ -174,6 +201,15 @@ class SerialTransport(Transport):
             return ser.read(n)
         return ser.read(1)          # blocks up to the 50 ms timeout
 
+    async def _close_serial(self) -> None:
+        """Release the OS handle if we hold one. Safe to call when we do not."""
+        if self._serial is not None:
+            try:
+                await asyncio.to_thread(self._serial.close)
+            except Exception:  # pragma: no cover
+                pass
+            self._serial = None
+
     async def close(self) -> None:
         self._stop.set()
         self._connected = False
@@ -184,19 +220,36 @@ class SerialTransport(Transport):
             except (asyncio.CancelledError, Exception):
                 pass
             self._reader_task = None
-        if self._serial is not None:
-            try:
-                await asyncio.to_thread(self._serial.close)
-            except Exception:  # pragma: no cover
-                pass
-            self._serial = None
+        await self._close_serial()
 
-    async def send_bytes(self, data: bytes) -> None:
+    async def send_bytes(self, data: bytes, *, fatal: bool = True) -> None:
+        """Write raw bytes.
+
+        ``fatal=False`` means a failed write is not treated as a lost link.
+        That is right for status polls: ``?`` is idempotent and asked again a
+        moment later, so a poll that cannot be written should be dropped, not
+        used as evidence that the controller has gone. Writes block while the
+        controller's buffers are full, and a long move keeps them full for
+        tens of seconds -- killing the connection over that turned a busy
+        machine into a disconnected one (DECISIONS D-049).
+        """
         if not self._connected or self._serial is None:
             raise ConnectionLost("serial port is not open")
         try:
-            await asyncio.to_thread(self._serial.write, data)
+            # One writer at a time. pyserial's Windows backend keeps a single
+            # OVERLAPPED structure per port and reuses it for every write, so
+            # two concurrent writes corrupt each other's state and one comes
+            # back short -- which pyserial reports as "Write timeout" even
+            # though nothing timed out. We always have at least two writers,
+            # the status poller and whatever is sending commands, so this is a
+            # race we hit rather than a hypothetical one. Reads are safe
+            # alongside writes: they use a separate structure.
+            async with self._write_lock:
+                await asyncio.to_thread(self._serial.write, data)
         except Exception as exc:
+            if not fatal:
+                log.debug("dropped a non-critical write: %s", exc)
+                return
             self._notify_disconnect(f"serial write failed: {exc}")
             raise ConnectionLost(f"serial write failed: {exc}") from exc
 
@@ -292,7 +345,7 @@ class WebSocketTransport(Transport):
                 pass
             self._ws = None
 
-    async def send_bytes(self, data: bytes) -> None:
+    async def send_bytes(self, data: bytes, *, fatal: bool = True) -> None:
         if not self._connected or self._ws is None:
             raise ConnectionLost("websocket is not open")
         try:
@@ -340,7 +393,7 @@ class SimulatorTransport(Transport):
         self._connected = False
         await self.simulator.stop()
 
-    async def send_bytes(self, data: bytes) -> None:
+    async def send_bytes(self, data: bytes, *, fatal: bool = True) -> None:
         if not self._connected:
             raise ConnectionLost("simulator is not running")
         if not self.simulator.link_up:

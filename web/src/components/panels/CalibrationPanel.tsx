@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api";
 import { useStore } from "../../store";
 import type { CalibrationState, CornerState } from "../../types";
+import { PenBurstPanel } from "./PenBurstPanel";
+import { ServoTimingPanel } from "./ServoTimingPanel";
 
 type Method = "none" | "corners" | "pattern";
 
@@ -368,16 +370,31 @@ export function CalibrationPanel() {
                  }} />
         </label>
       </div>
-      <div className="actions">
-        <button onClick={() => run(() => api.calibServo({ test: true }))} disabled={busy}>
-          Stift-Hub testen
-        </button>
-      </div>
+      {servo && (servo as { positional?: boolean }).positional === false ? (
+        <p className="warnings">
+          Der eingebaute Stift-Servo ist ein <strong>Dauerläufer</strong>. Dieser
+          Test fährt absolute Achspositionen an — für so einen Servo ist das ein
+          Drehzahlbefehl, er würde durchdrehen statt zu heben. Nutze stattdessen
+          „Hub fahren" weiter unten, das arbeitet mit getimten Bursts.
+        </p>
+      ) : (
+        <div className="actions">
+          <button onClick={() => run(() => api.calibServo({ test: true }))} disabled={busy}>
+            Stift-Hub testen
+          </button>
+        </div>
+      )}
       {servo?.problems?.length ? (
         <ul className="warnings">
           {servo.problems.map((problem, index) => <li key={index}>{problem}</li>)}
         </ul>
       ) : null}
+
+      <hr />
+      <PenBurstPanel />
+
+      <hr />
+      <ServoTimingPanel />
 
       <hr />
       <h3>FluidNC-Konfiguration</h3>
