@@ -14,7 +14,7 @@ Neuer Code: `wbot/` (Python-Paket), `ui/` (statische Web-UI, kein Build-Schritt)
 * **Reihenfolge-Regel:** erst Stift heben (und warten), dann Revolver drehen (und warten), dann Stift senken. Nie gleichzeitig. Servos haben keine Rückmeldung → nur absolute Winkel + Wartezeiten (`ServoModel.travel_time_s`).
 * Es gibt keine Endschalter, kein Homing, keine Firmware-Softlimits. Der erlaubte Bereich wird **hostseitig** erzwungen.
 * Aktive Firmware-Config (Ist-Stand): `backup/config-live-2026-11-20.yaml`. Die neue Config ist schon aktiv (Hinweis des Hardware-Threads).
-* Port: COM3 (CH340, 115200). **Entwicklung nie gegen COM3** — nur Simulator. Echte Hardwaretests nur nach Rückfrage bei Mika.
+* Port: COM3 (CH340, 115200). **Entwicklung nie gegen COM3** — nur Simulator. Echte Hardwaretests nur nach Rückfrage beim Maintainer.
 
 ## Kernidee: exakte Vorverzerrung (`wbot/kinematics.py`, fertig)
 

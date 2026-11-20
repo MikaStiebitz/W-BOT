@@ -16,3 +16,4 @@ config/fluidnc/
 docs/*.tmp.png
 .claude-flow/
 .impeccable/
+.ruv-swarm/
