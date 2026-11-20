@@ -94,7 +94,15 @@ def detect_board(img: np.ndarray, min_area_frac: float = 0.08) -> np.ndarray | N
                 break
     if best is None:
         return None
-    return order_quad(best / k)
+    q = order_quad(best / k)
+    # implausible: a corner on the image border (the bright area runs out of the picture, e.g. a white wall)
+    # or nearly the whole image - better no suggestion than a wrong one
+    m = 0.015 * max(w0, h0)
+    if np.any(q[:, 0] < m) or np.any(q[:, 0] > w0 - m) or np.any(q[:, 1] < m) or np.any(q[:, 1] > h0 - m):
+        return None
+    if cv2.contourArea(q.astype(np.float32)) > 0.85 * w0 * h0:
+        return None
+    return q
 
 
 # ---------------------------------------------------------------------- ink and crosses

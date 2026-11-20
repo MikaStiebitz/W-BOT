@@ -287,7 +287,8 @@ class CameraService:
         q = detect.detect_board(img)
         b = self.m.cfg.board
         if q is None:
-            raise MachineError("Die Tafel wurde im Bild nicht gefunden. Bitte die vier Ecken von Hand setzen.", "not_found", 422)
+            raise MachineError("Die Tafel ließ sich nicht sicher erkennen (z. B. weiße Wand hinter weißer Tafel). "
+                               "Bitte „Ecken von Hand“ nehmen.", "not_found", 422)
         return {"image_points": q.tolist(),
                 "board_points": [[0.0, b.height_mm], [b.width_mm, b.height_mm], [b.width_mm, 0.0], [0.0, 0.0]],
                 "image_size": [int(img.shape[1]), int(img.shape[0])]}
@@ -308,6 +309,9 @@ class CameraService:
             brd_pts += [[x - s, y + s], [x + s, y + s], [x + s, y - s], [x - s, y - s]]
             used.append(int(b["id"]))
         missing = [int(b["id"]) for b in mk["board"] if int(b["id"]) not in used]
+        if not used:
+            raise MachineError("Keine Tafel-Marker im Bild. Die Marker müssen erst gedruckt und aufgeklebt werden "
+                               "(„Marker-Blatt drucken“). Ohne Marker: „Ecken von Hand“.", "not_found", 422)
         if len(used) < 2:
             raise MachineError(f"Nur {len(used)} Tafel-Marker erkannt (nötig: mindestens 2, besser 4). "
                                f"Fehlend: {', '.join(map(str, missing)) or '-'}.", "not_found", 422)

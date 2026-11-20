@@ -17,3 +17,5 @@ docs/*.tmp.png
 .claude-flow/
 .impeccable/
 .ruv-swarm/
+# runtime state of the host software (reference, camera calibration)
+config/state/
