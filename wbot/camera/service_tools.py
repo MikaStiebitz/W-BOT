@@ -91,3 +91,24 @@ class ToolsMixin:
             self._save()
             self._rebuild_geometry()
         return self.info()
+
+    # ------------------------------------------------------------------ one click
+    def auto_setup(self) -> dict:
+        """One click: find the board and align to it, then find the motors and measure the anchors.
+        The board alignment is applied (it only concerns the camera); the anchors are returned for
+        confirmation, because they change the drawing geometry (apply with POST /api/camera/anchors)."""
+        out: dict = {"board": None, "motors": None, "errors": []}
+        try:
+            sug = self.suggest_board()
+            res = self.set_correspondences(sug["image_points"], sug["board_points"], "auto", tuple(sug["image_size"]))
+            out["board"] = {**res, "image_points": sug["image_points"]}
+        except MachineError as exc:
+            out["errors"].append(exc.message)
+            return out
+        try:
+            mot = self.suggest_motors()
+            meas = self.measure_anchors(mot["image_points"][0], mot["image_points"][1])
+            out["motors"] = {**meas, "image_points": mot["image_points"]}
+        except MachineError as exc:
+            out["errors"].append(exc.message)
+        return out

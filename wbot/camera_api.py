@@ -8,6 +8,7 @@
     POST   /api/camera/calibrate {image_points, board_points, method?} -> {rms_px, rms_mm, warnings, coverage}
     POST   /api/camera/calibrate/markers    -> same + {markers, missing}
     DELETE /api/camera/calibrate            -> info
+    POST   /api/camera/auto-setup           -> {board (applied), motors (measured, not applied), errors}
     GET    /api/camera/motors/suggest       -> {image_points, board_points}  (motor bodies, not applied)
     POST   /api/camera/anchors {left:[u,v], right:[u,v], z_mm?, apply?} -> measured anchors vs config (+ config)
     POST   /api/camera/queue-job {job body}  -> {queued}  (starts once nobody stands at the board) ; DELETE cancels
@@ -124,6 +125,10 @@ def register_camera_routes(app: FastAPI, m, svc: CameraService) -> None:
     @app.delete("/api/camera/calibrate")
     async def cam_calibrate_clear():
         return await run(svc.clear_calibration)
+
+    @app.post("/api/camera/auto-setup")
+    async def cam_auto_setup():
+        return await run(svc.auto_setup)
 
     @app.get("/api/camera/motors/suggest")
     async def cam_motors():

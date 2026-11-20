@@ -78,8 +78,8 @@ def test_markers_board_and_crosses_on_synthetic_frame(simcam):
     img = simcam.render(trace, (900.0, 300.0))
     found = detect.detect_markers(img)
     assert {0, 1, 2, 3, 10} <= set(found)
-    quad = detect.detect_board(img)
-    assert quad is not None
+    from wbot.camera.boardfind import find_board
+    assert find_board(img) is not None
     from wbot.camera.service import CameraService
     m = Machine(load_config())
     svc = CameraService(m)
@@ -319,6 +319,23 @@ def test_camera_moved_is_followed():
         svc._watch_t = 0.0
         svc._watch_once(img_b)
         assert svc.watch_state["state"] == "ok"
+    finally:
+        svc.shutdown()
+        m.shutdown()
+
+
+def test_one_click_auto_setup():
+    """Board found and aligned, motors found and measured (not applied) in one call."""
+    m, svc, cam = _guard_rig()
+    try:
+        svc.use_image(cam.render((), (600.0, 400.0)))
+        res = svc.auto_setup()
+        assert not res["errors"], res["errors"]
+        assert svc.geom is not None and res["board"]["rms_mm"] < 1.0
+        # auto alignment uses the outer frame (28 mm outside the board in the sim) and the motor body centre:
+        # a few cm off, which is what the drag-to-refine step is for
+        assert math.dist(res["motors"]["anchor_left"], m.cfg.geometry.anchor_left) < 70
+        assert m.cfg.geometry.anchor_left == load_config().geometry.anchor_left       # nothing applied
     finally:
         svc.shutdown()
         m.shutdown()

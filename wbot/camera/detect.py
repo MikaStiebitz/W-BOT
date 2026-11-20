@@ -257,7 +257,7 @@ def find_motors(strip: np.ndarray, px_per_mm: float, min_mm: float = 20.0, max_m
     m = (strip.min(axis=2) if strip.ndim == 3 else strip).astype(np.float32)
     k = max(3, int(60 * px_per_mm) | 1)
     bg = cv2.dilate(cv2.blur(m, (9, 9)), cv2.getStructuringElement(cv2.MORPH_RECT, (k, k)))
-    dark = ((bg - m) > np.maximum(30.0, 0.18 * bg)).astype(np.uint8)
+    dark = ((bg - m) > np.maximum(50.0, 0.3 * bg)).astype(np.uint8)       # motors: much darker than wall and frame
     dark = cv2.morphologyEx(dark, cv2.MORPH_CLOSE, np.ones((max(3, int(4 * px_per_mm)),) * 2, np.uint8))
     dark = cv2.morphologyEx(dark, cv2.MORPH_OPEN, np.ones((max(3, int(12 * px_per_mm)),) * 2, np.uint8))  # drop belts, cables
     n, lab, st, cen = cv2.connectedComponentsWithStats(dark, 8)

@@ -112,7 +112,7 @@ class SimCamera:
             return self._static
         w, h = self.size
         img = np.empty((h, w, 3), np.uint8)
-        img[:] = (150, 160, 168)
+        img[:] = (206, 208, 211)          # a white wall, like the real test setup
         b = self.cfg.board
         fr = 28.0
         self._poly(img, [(-fr, -fr), (b.width_mm + fr, -fr), (b.width_mm + fr, b.height_mm + fr), (-fr, b.height_mm + fr)],
