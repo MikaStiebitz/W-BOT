@@ -8,6 +8,7 @@ import { segmented, selectField, toggle, numField } from '../widgets.js';
 import { mountCameraView } from '../camera-view.js';
 import { refreshCamera, toImage } from '../camera.js';
 import { mountCameraMore } from './camera-more.js';
+import { mountAnchors } from './camera-anchors.js';
 
 const sect = (title, ...kids) => h('div', { class: 'sect' }, h('div', { class: 'sect-h' }, h('h2', null, title)), ...kids);
 const p = (text) => h('p', { class: 'muted', style: { fontSize: '14px' } }, text);
@@ -140,6 +141,7 @@ export function mountCamera(root) {
       p('Am genauesten mit vier ArUco-Markern an der Tafel (Blatt drucken, Marker mit der Mitte auf die angegebenen Koordinaten kleben). Ohne Marker: Tafel automatisch finden oder die vier Ecken von Hand ziehen.'),
       calInfo, h('div', { class: 'grid2' }, mkBtn, autoBtn), h('div', { class: 'grid2' }, handBtn, printLink), editBox, calNote, h('div', { class: 'row' }, clrBtn)),
   );
+  mountAnchors(root, sect, p, view);
   mountCameraMore(root, sect, p);
   store.on(['camera', 'tab'], paint, { immediate: true });
   setInterval(() => { if (store.get('tab') === 'kamera' && store.get('camera')?.source) refreshCamera(); }, 3000);

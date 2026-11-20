@@ -8,6 +8,8 @@
     POST   /api/camera/calibrate {image_points, board_points, method?} -> {rms_px, rms_mm, warnings, coverage}
     POST   /api/camera/calibrate/markers    -> same + {markers, missing}
     DELETE /api/camera/calibrate            -> info
+    GET    /api/camera/motors/suggest       -> {image_points, board_points}  (motor bodies, not applied)
+    POST   /api/camera/anchors {left:[u,v], right:[u,v], z_mm?, apply?} -> measured anchors vs config (+ config)
     POST   /api/camera/lens/capture {cols, rows} | /lens/compute {square_mm} ; DELETE /api/camera/lens
     POST   /api/camera/track/learn-offset   -> {offset_mm} ;  POST /api/camera/track/latency -> {latency_ms}
     POST   /api/camera/measure {targets, arm_mm, frames?} -> {points:[{target, measured|null, status, ...}], ...}
@@ -121,6 +123,17 @@ def register_camera_routes(app: FastAPI, m, svc: CameraService) -> None:
     @app.delete("/api/camera/calibrate")
     async def cam_calibrate_clear():
         return await run(svc.clear_calibration)
+
+    @app.get("/api/camera/motors/suggest")
+    async def cam_motors():
+        return await run(svc.suggest_motors)
+
+    @app.post("/api/camera/anchors")
+    async def cam_anchors(body: dict[str, Any]):
+        pts = _pts([body.get("left"), body.get("right")], "left/right")
+        z = body.get("z_mm")
+        fn = svc.apply_anchors if body.get("apply") else svc.measure_anchors
+        return await run(fn, pts[0], pts[1], None if z is None else float(z))
 
     @app.post("/api/camera/lens/capture")
     async def cam_lens_capture(body: dict[str, Any] | None = None):

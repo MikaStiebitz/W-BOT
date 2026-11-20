@@ -119,13 +119,13 @@ export function mountCameraMore(root, sect, p) {
   }
 
   root.append(
-    sect('4 Objektiv (optional)',
+    sect('5 Objektiv (optional)',
       p('Weitwinkel-Webcams verzeichnen am Rand um einige Millimeter. Ein gedrucktes Schachbrett auf fester Pappe 10 bis 15 Mal aus verschiedenen Winkeln und Abständen vor die Kamera halten und jeweils „Aufnahme“ drücken, dann berechnen. Danach neu einmessen.'),
       h('div', { class: 'grid3' }, cols.el, rows.el, sq.el), h('div', { class: 'grid2' }, capBtn, calcBtn), lensInfo, h('div', { class: 'row' }, lensClr)),
-    sect('5 Gondel-Marker (Stift-Tracking)',
+    sect('6 Gondel-Marker (Stift-Tracking)',
       p('Ein Marker vorn auf der Gondel zeigt, wo der Stift wirklich ist. Weicht er im Stillstand stark von der Soll-Position ab (übersprungener Riemenzahn, falsche Referenz), erscheint eine Warnung. Nach dem Aufkleben einmal bei gesetzter Referenz „Versatz einlernen“.'),
       gOn.el, h('div', { class: 'grid3' }, gId.el, gSize.el, gH.el), trackInfo, h('div', { class: 'grid2' }, learnBtn, latBtn)),
-    sect('6 Automatisch kalibrieren',
+    sect('7 Automatisch kalibrieren',
       p('Die Maschine zeichnet ein Kreuzraster, fährt die Gondel zur Seite, die Kamera misst jedes Kreuz auf Bruchteile eines Millimeters und daraus werden Anker und Riemenmaß angepasst (wie im Reiter Kalibrieren, nur ohne Lineal). Übernommen wird erst auf Knopfdruck.'),
       h('div', { class: 'grid3' }, anx.el, any.el, ains.el), h('div', { class: 'grid2' }, goBtn, measBtn), gateNote, prog, step, stopBtn, out, applyBtn),
   );

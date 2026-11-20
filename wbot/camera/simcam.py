@@ -117,6 +117,11 @@ class SimCamera:
         self._poly(img, [(-fr, -fr), (b.width_mm + fr, -fr), (b.width_mm + fr, b.height_mm + fr), (-fr, b.height_mm + fr)],
                    (196, 198, 202), 6.0)
         self._poly(img, [(0, 0), (b.width_mm, 0), (b.width_mm, b.height_mm), (0, b.height_mm)], (236, 239, 241))
+        g = self.cfg.geometry
+        for ax, ay in (g.anchor_left, g.anchor_right):              # motor clamp on the frame, motor body, pulley
+            self._poly(img, [(ax - 45, b.height_mm - 5), (ax + 45, b.height_mm - 5), (ax + 45, b.height_mm + 14),
+                             (ax - 45, b.height_mm + 14)], (30, 30, 34), 12.0)
+            self._poly(img, [(ax - 21, ay - 21), (ax + 21, ay - 21), (ax + 21, ay + 21), (ax - 21, ay + 21)], (70, 72, 78), ANCHOR_Z)
         for m in self.board_markers:
             self._marker(img, m)
         gx, gy = np.meshgrid(np.linspace(-1, 1, w), np.linspace(-1, 1, h))

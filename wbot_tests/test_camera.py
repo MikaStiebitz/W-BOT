@@ -192,3 +192,31 @@ def test_tape_calibration_api(client):
     assert res["improved"] and res["rms_after"] < 0.3 and abs(res["patch"]["geometry"]["belt_scale_left"] - 1.005) < 0.002
     bad = [dict(pairs[0], measured_mm=pairs[0]["measured_mm"] * 1.3)] + pairs[1:]
     assert c.post("/api/calibration/tape/fit", json={"pairs": bad}).status_code == 400
+
+
+def test_motors_found_and_anchors_measured():
+    """The camera finds the motors above the board and measures where the anchors really are."""
+    from wbot.camera.service import CameraService
+    from wbot.config import deep_update
+    real = deep_update(load_config(), {"geometry": {"anchor_left": [260.0, 1078.0], "anchor_right": [825.0, 1086.0]}})
+    cam = SimCamera(real, seed=5)
+    cam.set_markers([{**mm, "size_mm": 60.0} for mm in MARKERS], None)
+    img = cam.render((), (600.0, 400.0))
+    m = Machine(load_config())                 # config still believes 47 / 1453
+    svc = CameraService(m)
+    svc.settings["markers"]["board"] = [{**mm, "size_mm": 60.0} for mm in MARKERS]
+    svc.use_image(img)
+    try:
+        svc.calibrate_from_markers()
+        sug = svc.suggest_motors()
+        for got, want in zip(sug["board_points"], ([260.0, 1078.0], [825.0, 1086.0])):
+            assert abs(got[0] - want[0]) < 12 and abs(got[1] - want[1]) < 30, sug
+        # the user drags the points onto the pulley centres (here: the true projection)
+        px = cam.project([(260.0, 1078.0), (825.0, 1086.0)], 41.0)
+        res = svc.measure_anchors(px[0], px[1])
+        assert math.dist(res["anchor_left"], (260, 1078)) < 3 and math.dist(res["anchor_right"], (825, 1086)) < 3, res
+        assert res["deviation_mm"][0] > 200 and res["warnings"]
+        assert res["patch"]["firmware"]["anchor_left"] == list(m.cfg.fw_anchor_left)
+    finally:
+        svc.shutdown()
+        m.shutdown()

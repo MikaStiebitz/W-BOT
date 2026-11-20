@@ -172,10 +172,10 @@ class BoardCamera:
         return float(1.0 / math.sqrt(max(a * b, 1e-12)))
 
     # ------------------------------------------------------------------ rectification
-    def rectify_maps(self, rect: tuple[float, float, float, float], px_per_mm: float):
+    def rectify_maps(self, rect: tuple[float, float, float, float], px_per_mm: float, z: float = 0.0):
         """cv2.remap maps that turn the raw image into a top-down board view of ``rect``
         (x0, y0, x1, y1 mm; output row 0 = y1). Cached."""
-        key = (tuple(round(v, 3) for v in rect), round(px_per_mm, 4))
+        key = (tuple(round(v, 3) for v in rect), round(px_per_mm, 4), round(z, 2))
         if key in self._maps:
             return self._maps[key]
         x0, y0, x1, y1 = rect
@@ -183,7 +183,7 @@ class BoardCamera:
         xs = x0 + (np.arange(w) + 0.5) / px_per_mm
         ys = y1 - (np.arange(hgt) + 0.5) / px_per_mm
         gx, gy = np.meshgrid(xs, ys)
-        src = self.to_image(np.column_stack([gx.ravel(), gy.ravel()]))
+        src = self.to_image(np.column_stack([gx.ravel(), gy.ravel()]), z)
         src = np.nan_to_num(src, nan=-1e6)
         mx = src[:, 0].reshape(hgt, w).astype(np.float32)
         my = src[:, 1].reshape(hgt, w).astype(np.float32)
@@ -192,8 +192,9 @@ class BoardCamera:
         self._maps[key] = (mx, my)
         return mx, my
 
-    def rectify(self, frame: np.ndarray, rect, px_per_mm: float, border=(0, 0, 0)) -> np.ndarray:
-        mx, my = self.rectify_maps(rect, px_per_mm)
+    def rectify(self, frame: np.ndarray, rect, px_per_mm: float, border=(0, 0, 0), z: float = 0.0) -> np.ndarray:
+        """Top-down view of ``rect`` on the plane ``z`` mm in front of the board."""
+        mx, my = self.rectify_maps(rect, px_per_mm, z)
         return cv2.remap(frame, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=border)
 
     def coverage(self, rect: tuple[float, float, float, float]) -> list[list[float]]:

@@ -55,6 +55,15 @@ export function mountCameraView(root) {
     ctx.stroke();
     const sr = st?.limits?.safe_rect;
     if (sr) { ctx.setLineDash([6, 5]); ctx.strokeStyle = '#ffd24d'; ctx.lineWidth = 1.4; path(polyToImage(g, [[sr[0], sr[1]], [sr[2], sr[1]], [sr[2], sr[3]], [sr[0], sr[3]], [sr[0], sr[1]]])); ctx.stroke(); ctx.setLineDash([]); }
+    const az = store.get('camera')?.settings?.anchor_z_mm ?? 41;
+    ctx.font = '600 12px system-ui';
+    for (const [i, a] of [cfg.geometry.anchor_left, cfg.geometry.anchor_right].entries()) {   // Anker laut Konfiguration
+      const q = toImage(g, a[0], a[1], az);
+      if (!q) continue;
+      const x = q[0] * k(), y = q[1] * k();
+      ctx.strokeStyle = '#ff8c00'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 8, 0, 7); ctx.stroke();
+      ctx.fillStyle = '#ff8c00'; ctx.fillText(i ? 'Anker R (Konfig)' : 'Anker L (Konfig)', x + 11, y - 9);
+    }
     const pv = store.get('preview');
     if (pv?.drawing) {
       ctx.lineWidth = 1.6;
