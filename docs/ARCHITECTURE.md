@@ -1,0 +1,169 @@
+# W-BOT v2 — Architektur und Schnittstellen
+
+Neubau der Host-Software für den V-Wandplotter (MKS DLC32, FluidNC v3.9.9).
+Der alte Code (`wbbot/`, `web/`, `tests/`) ist nur noch Faktenquelle und wird am Ende entfernt.
+Neuer Code: `wbot/` (Python-Paket), `ui/` (statische Web-UI, kein Build-Schritt), `wbot_tests/` (pytest), `config/wbot.yaml`.
+
+## Hardware-Fakten (maßgeblich)
+
+* Board 1500 × 1000 mm, Ursprung unten links, X rechts, Y oben, alles in mm.
+* Anker (Riemenscheiben-Mittelpunkte): links (−100, 1350), rechts (1600, 1350). GT2, 40 Zähne, Teilkreisradius 12,732 mm. steps_per_mm = 200·16/(40·2) = 40.
+* FluidNC läuft mit `kinematics: WallPlotter` (naiv: Riemenlänge = Abstand Ankermittelpunkt → Stift). X-Achse = linker Riemen, Y-Achse = rechter Riemen.
+* Servo B (Stift): MG90S an gpio.4 (SCL am I2C-Header; IO22 verschleift das Signal, vorläufig), FluidNC-Achse **Z**, ±88° max, 1000–2000 µs = 180° (5,556 µs/°), Mitte 1500 µs. Firmware-Pulsfenster = Pulse von ±88° (1012–1988 µs), Achse −88…+88 (`positive_direction: false`, `mpos_mm: -88`, `max_travel_mm: 176`).
+* Servo A (Revolver): MG90S an IO32, FluidNC-Achse **A**, 3 Farben bei −60/0/+60° mechanisch = Achsenwert 30/90/150 (Achse 0…180 über 1000–2000 µs).
+* **Reihenfolge-Regel:** erst Stift heben (und warten), dann Revolver drehen (und warten), dann Stift senken. Nie gleichzeitig. Servos haben keine Rückmeldung → nur absolute Winkel + Wartezeiten (`ServoModel.travel_time_s`).
+* Es gibt keine Endschalter, kein Homing, keine Firmware-Softlimits. Der erlaubte Bereich wird **hostseitig** erzwungen.
+* Aktive Firmware-Config (Ist-Stand): `backup/config-live-2026-11-20.yaml`. Die neue Config ist schon aktiv (Hinweis des Hardware-Threads).
+* Port: COM3 (CH340, 115200). **Entwicklung nie gegen COM3** — nur Simulator. Echte Hardwaretests nur nach Rückfrage bei Mika.
+
+## Kernidee: exakte Vorverzerrung (`wbot/kinematics.py`, fertig)
+
+FluidNC rechnet naiv, die Hardware ist tangential + Umschlingung (bis ≈13 mm Fehler). Motoren sehen nur **Riemenlängen-Änderungen**. `Mapping(true, fw, ref_phys, ref_fw)` erzwingt `ΔL_fw = ΔL_true/scale` pro Riemen:
+
+* `mapping.to_firmware(P)` physische Stiftposition → Koordinate, die an FluidNC gesendet wird.
+* `mapping.to_physical(F)` Firmware-Koordinate (aus `?`-Status) → echte Stiftposition.
+* `mapping.path_to_firmware(points, tol, max_chord, min_chord)` Polylinie mit adaptiver Unterteilung (Sehnenfehler ≤ tol).
+* Die **Referenz** (ref_phys, ref_fw) = „der Stift steht physisch bei P0, die Firmware glaubt F0“. F0 wird beim Verbinden per `?` gelesen, P0 gibt der Nutzer an (Referenz-Dialog). Ohne Referenz keine absoluten Fahrten (nur Jog in Firmware-Koordinaten mit Warnung).
+
+## Python-Module und Zuständigkeiten
+
+| Modul | Inhalt | Status |
+|---|---|---|
+| `wbot/config.py`, `wbot/servo.py`, `wbot/kinematics.py` | Config (pydantic), Servo-Modell, Kinematik | fertig (Claude-Hauptthread) |
+| `wbot/fluidnc/link.py` (Basisklasse, fertig), `protocol.py`, `serial_link.py`, `client.py` | Zeilenprotokoll, Seriell-Link, Streaming-Client | Agent P |
+| `wbot/sim/emulator.py`, `plant.py` | FluidNC-Emulator (naiv) + physikalische Strecke („Wahrheit“) | Agent S |
+| `wbot/drawing.py`, `patterns.py`, `svgimport.py`, `planner.py` | Zeichnung, Testbilder, SVG, Job-Planung → G-Code | Agent G |
+| `wbot/fluidnc_config.py`, `wbot/xmodem_upload.py` | Firmware-Config erzeugen/prüfen, Upload | Agent F |
+| `wbot/machine.py`, `wbot/api/`, `wbot/cli.py`, `wbot/__main__.py` | Maschinen-Controller, FastAPI + WebSocket, CLI | Hauptthread |
+| `ui/` | Web-Oberfläche | Agent W |
+
+Abhängigkeiten nur in Pfeilrichtung: `config → servo → kinematics → {planner, sim, fluidnc_config} → machine → api`. `fluidnc/protocol|link|client` kennen weder Config noch Kinematik.
+
+## Schnittstelle Link/Client (Agent P) — `wbot/fluidnc/`
+
+```python
+class LinkError(IOError): ...
+class Link(ABC):                       # rohe Byte-Strecke
+    name: str
+    def open(self) -> None; def close(self) -> None
+    def write(self, data: bytes) -> None          # thread-safe, wirft LinkError
+    def read(self, timeout: float = 0.05) -> bytes  # b"" bei Timeout, LinkError bei Verlust
+    is_open: bool
+class SerialLink(Link): __init__(self, port, baudrate=115200)   # pyserial, write_timeout, ein Schreib-Lock
+def list_ports() -> list[dict]   # device, description, hwid
+
+# protocol.py — reine Funktionen
+@dataclass Status: state:str            # "Idle","Run","Hold","Jog","Alarm","Door","Check","Home","Sleep"
+                   substate:int|None, mpos:tuple[float,...]|None, wpos|None, wco|None,
+                   feed:float|None, spindle:float|None, planner_free:int|None, rx_free:int|None, raw:str
+parse_status(line)->Status|None;  ERROR_TEXT: dict[int,str]; ALARM_TEXT: dict[int,str]
+parse_line(line)->Event  # Ok | Error(code,text) | Alarm(code,text) | Status | Message(kind,text) | Banner(text) | Reply(text)
+
+# client.py
+class FluidNCClient:
+    def __init__(self, link, *, rx_buffer_bytes=127, status_hz=10.0, listener=None)
+    def connect(self, timeout=5.0) -> BootInfo     # open, '?' → erste Status; Banner/Version aus Boot- bzw. $I-Antwort
+    def close(self)
+    state -> ClientState (frozen Snapshot): link ("closed"|"open"|"lost"), machine_state, substate, mpos, feed,
+             alarm: tuple[int,str]|None, last_error, last_status_age_s, planner_free, rx_free, firmware:str|None
+    def send(self, line, timeout=10.0) -> Reply            # blockiert bis ok/error; thread-safe; wirft nicht bei error:N, sondern Reply.ok False
+    def query(self, line, timeout=5.0) -> list[str]        # '$'-Befehle: sammelt Zeilen bis ok (z. B. "$I", "$CD", "$G")
+    def stream(self, lines, *, on_progress=None, cancel: threading.Event|None=None, stop_on_error=True) -> StreamResult
+              # character counting gegen rx_buffer_bytes; progress(line_index_acked, total); bricht bei cancel ab
+              # (cancel: Feed-Hold + Soft-Reset-Strategie, siehe unten)
+    def wait_idle(self, timeout=60.0, *, cancel=None) -> bool   # Idle UND alle gestreamten Zeilen quittiert
+    # Echtzeit (ein Byte, ohne Zeilenpuffer, sofort):
+    def feed_hold(self); def cycle_start(self); def soft_reset(self); def jog_cancel(self)
+    def unlock(self) -> bool                                  # "$X" + Verifikation per Status
+    def emergency_stop(self)                                   # feed_hold + soft_reset; setzt streamende Aufrufer frei
+```
+Pflichten: ein Reader-Thread, ein Schreib-Lock (pyserial unter Windows nicht thread-safe), `?`-Polling mit `status_hz` auch während Streaming, Verbindungsverlust → `link="lost"` + Listener-Event (nie Hängen), Timeouts überall, keine ungebundenen Queues. Listener bekommt Events (Status, Message, Alarm, Banner, link-lost). Nach Soft-Reset: Banner abwarten; Alarm/Locked-Zustand korrekt melden (`$X` nötig).
+
+## Schnittstelle Simulator (Agent S) — `wbot/sim/`
+
+```python
+class FluidNCEmulator(Link):   # implementiert Link in-process
+    def __init__(self, cfg: Config, *, speed=1.0, physical_start=None, true_overrides: dict|None=None, boot_servo_deg=...)
+    plant: Plant                # echte Physik
+    trace: list[TraceSeg]       # (t, x0,y0,x1,y1, pen_down, color_slot) in physischen mm
+    def inject_alarm(code), drop_link(), ...   # Fehlerinjektion für Tests
+class Plant:   # tangentiales Modell (TrueModel) mit optional abweichenden Parametern (Anker-/Radius-/Skalenfehler, pen_offset)
+    def motor_to_physical(L_fw_belts) -> (x,y); pen_down(angle)->bool
+def make_sim_link(cfg, **kw) -> FluidNCEmulator
+```
+Emulator-Verhalten (FluidNC v3.9.9 nachgebildet): Boot-Banner (`Grbl 3.9 [FluidNC v3.9.9 ...]`, `[MSG:INFO: Kinematic system: WallPlotter]`), `?` → `<Idle|MPos:x,y,z,a|FS:0,0>` (Z und A nur wenn Achsen konfiguriert; sonst nur 3 Werte), Zustände Idle/Run/Hold:0/Hold:1/Jog/Alarm, `ok`/`error:N`, `ALARM:N`, `$X`, `$J=…`, `$I`, `$G`, `$CD`-Minimaldump, `G0 G1 G4 G90 G91 G92 G21 G54 M-Codes`, trapezförmiges Profil mit `acceleration_mm_s2`, Planner-Puffer (16 Blöcke) → `ok` erst bei Platz, **serieller RX-Puffer 128 Byte (Überlauf = Datenverlust + Fehler → testet Character-Counting)**, naive WallPlotter-Kinematik mit Segmentierung `segment_length_mm`, Servo-Achsen mit Feed-abhängiger Bewegung und Clamp auf das Pulsfenster, `!`/`~`/Ctrl-X/0x85 Echtzeit. `speed` skaliert die Zeit (Tests laufen mit 20–100×). Beim Boot: Firmware glaubt `firmware.boot_position`, Gondel steht physisch bei `physical_start` (Default: Boot-Position), Servo-Achsen bei 0 (→ Stift Mitte!).
+
+## Schnittstelle Planer (Agent G)
+
+```python
+@dataclass Stroke: pts: np.ndarray (N,2) Board-mm; color: int (0-basiert Slot)
+@dataclass Drawing: strokes: list[Stroke]; name: str
+    bounds(); transformed(scale=1, rotate_deg=0, dx=0, dy=0); fit_to(rect, keep_aspect=True, margin=0); to_json(); from_json()
+# patterns.py
+@dataclass Param(id, label, kind: "float"|"int"|"bool"|"choice", default, min, max, choices, unit)
+@dataclass Pattern(id, name, description, params: list[Param], build: Callable[[Config, dict], Drawing])
+REGISTRY: dict[str, Pattern]
+# planner.py
+@dataclass PlanOptions: dry_run=False (Stift bleibt oben, aber Fahrten identisch), clip=True, speed_scale=1.0, park_at_end=True, color_map: dict|None
+@dataclass PlanLine: text: str; kind: "move"|"travel"|"draw"|"pen"|"color"|"dwell"|"setup"; phys: (x,y)|None; color: int|None; pen_down: bool|None
+@dataclass Plan: lines: list[PlanLine]; estimated_s: float; stats: dict; warnings: list[str]
+def plan(drawing, cfg, mapping, opts) -> Plan
+def servo_gcode(...)  # Hilfen für Stift/Revolver-Befehle, nutzt ServoModel
+```
+Planer-Pflichten: alles hostseitig auf `cfg.safe_rect()` begrenzt (Clip, Warnung), jede Koordinate via `mapping.path_to_firmware`, Reihenfolge Stift-hoch → Wartezeit → Revolver → Wartezeit → Stift-runter, Jobstart/-ende Stift hoch, Wartezeiten per `G4 P<s>`, Servo-Feed aus `speed_deg_s·60`, G-Code-Zeilen ≤ 60 Zeichen, deterministisch, Schätzzeit aus Beschleunigung. Strichreihenfolge optimieren (nearest-neighbour je Farbe, Farbwechsel minimal).
+
+## Schnittstelle Firmware-Config (Agent F)
+
+`generate_firmware_config(cfg) -> str` (YAML im Format von `backup/config-live-2026-11-20.yaml`, plus Servo A, plus Hinweis-Kommentare), `verify_dump(cfg, dump_text) -> list[Issue]` (Abgleich mit `$CD`-Ausgabe), `xmodem_upload(client_or_link, text)` (`$Xmodem/Receive=config.yaml`), Boot-Log-Prüfung (`Kinematic system: WallPlotter`, keine `[MSG:ERR`).
+
+## Maschinen-Controller (Hauptthread) — `wbot/machine.py`
+
+`Machine(cfg)`: verbindet (sim|serial), hält Referenz/Mapping, Servo-Zustand (Stift hoch/unbekannt, Revolver-Slot), Job-Runner (Thread), Not-Halt. Alle Bewegungsbefehle laufen durch einen Sicherheits-Gate (Bereich, Referenz, Alarm, Servo-Reihenfolge).
+
+## HTTP/WebSocket-API (Vertrag für `ui/`)
+
+Basis `/api`, JSON. Fehler: HTTP 4xx/5xx mit `{"error": "<Klartext, deutsch>", "code": "<slug>"}`. Statische UI unter `/`.
+
+| Methode | Pfad | Body → Antwort |
+|---|---|---|
+| GET | `/api/state` | → State (siehe unten) |
+| GET | `/api/ports` | → `[{device, description}]` |
+| POST | `/api/connect` | `{transport:"sim"\|"serial", port?, baudrate?, sim?:{speed?, physical_start?:[x,y], perturb?:{anchor_dx, anchor_dy, radius, scale_left, scale_right, pen_dx, pen_dy}}}` → State |
+| POST | `/api/disconnect` | → State |
+| POST | `/api/reference` | `{x, y}` (Stift steht jetzt physisch hier) → State |
+| POST | `/api/jog` | `{dx, dy, feed?}` mm relativ (physisch, wenn referenziert) → `{ok}` |
+| POST | `/api/goto` | `{x, y, feed?, pen?: "up"\|"keep"}` → `{ok}` (Stift hebt vorher) |
+| POST | `/api/park` | → `{ok}` |
+| POST | `/api/pen` | `{state:"up"\|"down"}` oder `{angle}` → State |
+| POST | `/api/revolver` | `{slot: 1..3}` oder `{angle}` (hebt Stift automatisch) → State |
+| POST | `/api/servo` | `{servo:"pen"\|"revolver", angle}` rohe Testfahrt in Grad (geprüft gegen Limits) → State |
+| POST | `/api/hold` · `/api/resume` · `/api/cancel` · `/api/estop` · `/api/unlock` · `/api/reset` | → State |
+| POST | `/api/gcode` | `{line}` Rohbefehl (Konsole) → `{replies:[...]}` |
+| GET | `/api/patterns` | → `[{id, name, description, params:[Param]}]` |
+| POST | `/api/preview` | `{pattern:{id, params}}` oder `{drawing}` + `{layout?:{scale,rotate,dx,dy,fit}}` → `{drawing, bounds, estimated_s, warnings, stats}` |
+| POST | `/api/jobs` | wie preview + `{dry_run?, speed_scale?}` → Job |
+| GET | `/api/job` | → Job\|null |
+| POST | `/api/svg` | `multipart file` → `{drawing}` |
+| GET | `/api/config` · PUT `/api/config` | Config als JSON, PUT mit Teil-Patch → Config |
+| GET | `/api/firmware-config` | → `text/plain` YAML |
+| GET | `/api/simulator` | → Simulator-Info (Trace, Fehler Ist/Soll) oder null |
+
+State:
+```json
+{"connection":{"status":"disconnected|connecting|connected|error","transport":"sim|serial|null","port":null,"firmware":null,"error":null},
+ "machine":{"state":"disconnected|idle|run|hold|jog|alarm|door|check","alarm":null,"busy":false},
+ "position":{"firmware":[x,y],"physical":[x,y],"axes":{"Z":0.0,"A":90.0}},
+ "reference":{"set":false,"physical":null,"firmware":null},
+ "pen":{"angle":0.0,"up":true},"revolver":{"angle":0.0,"slot":1},
+ "limits":{"safe_rect":[xmin,ymin,xmax,ymax],"pen":[-87.8,87.8],"revolver":[-90,90]},
+ "job":null,"warnings":[]}
+```
+Job: `{id,name,state:"planning|running|paused|done|cancelled|error",dry_run,progress,line,total,elapsed_s,eta_s,message}`.
+
+WebSocket `/ws`: Server → Client JSON-Nachrichten `{"type":"state","data":State}` (≤10 Hz, bei Änderung), `{"type":"log","level":"info|warn|error|tx|rx","text":str,"t":epoch}`, `{"type":"job","data":Job}`, `{"type":"trace","data":{"seg":[x0,y0,x1,y1,down,color]}}` (Ist-Spur, nur Simulator/Status-basiert). Client sendet nichts.
+
+## Qualitätsregeln
+
+* Tests: pytest, `wbot_tests/`, schnell (< 60 s gesamt), Simulator mit hohem `speed`.
+* Kein `print` im Bibliothekscode; `logging`. Dateien < 500 Zeilen.
+* Deutsch in UI-Texten und Nutzermeldungen, Englisch in Code.

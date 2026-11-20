@@ -1,0 +1,86 @@
+# W-BOT machine configuration (v2). Units: mm, deg, s, us.
+# Board coordinates: origin = lower-left of the drawing area, X right, Y up.
+version: 2
+
+board:
+  width_mm: 1500
+  height_mm: 1000
+  margin_mm: 10
+
+geometry:
+  anchor_left: [-100, 1350]
+  anchor_right: [1600, 1350]
+  pulley_pitch_radius_mm: 12.732      # GT2 40T: 40 * 2 mm / (2*pi)
+  model: tangent                      # tangent = accurate, naive = no pre-distortion
+  pen_offset_mm: [0, 0]
+  belt_scale_left: 1.0
+  belt_scale_right: 1.0
+
+drive:
+  motor_steps_per_rev: 200
+  microsteps: 16
+  pulley_teeth: 40
+  belt_pitch_mm: 2.0                  # -> steps_per_mm = 40
+  invert_left: false
+  invert_right: false
+
+firmware:
+  segment_length_mm: 1.0
+  max_rate_mm_min: 3000
+  boot_position: [0, 0]
+  # Hier muss der Stift beim Einschalten haengen (FluidNC-Nullpunkt). Firmware-Anker = Anker - boot_physical.
+  # [0, 0] = untere linke Ecke = aktive Board-Config. Anderer Wert -> FluidNC-Config neu erzeugen und hochladen.
+  boot_physical: [0, 0]
+
+motion:
+  travel_feed_mm_min: 3000
+  draw_feed_mm_min: 1500
+  jog_feed_mm_min: 3000
+  acceleration_mm_s2: 250
+  junction_deviation_mm: 0.05
+  park_position: [750, 950]
+  predistort_tolerance_mm: 0.02
+  max_chord_mm: 25
+  min_chord_mm: 0.5
+
+servos:
+  pen:                                # Servo B, Z axis, IO22, +-88 deg max
+    axis: Z
+    pin: gpio.4                       # SCL am I2C-Header (IO22/Probe verschleift das Signal)
+    center_us: 1500
+    us_per_deg: 5.555556                # MG90S: 1000..2000 us == 180 deg
+    min_deg: -88
+    max_deg: 88
+    axis_min: -88
+    axis_travel: 176
+    up_deg: 20
+    down_deg: 0
+    settle_s: 0.30
+    speed_deg_s: 500
+  revolver:                           # Servo A, A axis, IO32, 3 colours
+    axis: A
+    pin: gpio.32
+    enabled: true
+    center_us: 1500
+    us_per_deg: 5.555556
+    min_deg: -90
+    max_deg: 90
+    axis_min: 0
+    axis_travel: 180
+    slots_deg: [-60, 0, 60]
+    settle_s: 0.30
+    speed_deg_s: 500
+
+colors:
+  - { name: schwarz, hex: "#111111" }
+  - { name: rot, hex: "#d32f2f" }
+  - { name: blau, hex: "#1565c0" }
+
+connection:
+  transport: sim                      # sim | serial   (serial only with explicit --port)
+  serial: { port: COM3, baudrate: 115200, rx_buffer_bytes: 127 }
+  status_poll_hz: 10
+
+api:
+  host: 127.0.0.1
+  port: 8000

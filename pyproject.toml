@@ -46,17 +46,19 @@ dev = [
 ]
 
 [project.scripts]
+wbot = "wbot.cli:main"
 wbbot = "wbbot.cli:main"
 wbbot-mcp = "wbbot.mcp.server:main"
 
 [tool.setuptools.packages.find]
-include = ["wbbot*"]
+include = ["wbbot*", "wbot*"]
 
 [tool.setuptools.package-data]
 "wbbot.mcp.fonts" = ["*.json"]
+"wbot.data" = ["*.json"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["wbot_tests"]
 addopts = "-q --strict-markers"
 markers = [
     "slow: long-running tests",
