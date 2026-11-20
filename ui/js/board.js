@@ -7,6 +7,7 @@ import { mountTargetPopover } from './board-pop.js';
 import { strokesOf } from './drawing.js';
 import { drawCalibration } from './board-calib.js';
 import { mountBoardCam } from './board-cam.js';
+import { live, mountLiveBar, onLiveInk } from './live.js';
 
 const RL = 42, RB = 24, PAD = 12;                       // Lineal links / unten, Rand
 const NICE = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
@@ -47,15 +48,19 @@ export function mountBoard(root) {
   const menuBtn = h('button', { class: 'btn sm', type: 'button', 'aria-expanded': 'false', title: 'View options',
     onClick: () => { menu.hidden = !menu.hidden; menuBtn.setAttribute('aria-expanded', String(!menu.hidden)); } }, icon('gear'), 'View');
   document.addEventListener('pointerdown', (e) => { if (!menu.hidden && !menu.contains(e.target) && !menuBtn.contains(e.target)) { menu.hidden = true; menuBtn.setAttribute('aria-expanded', 'false'); } });
+  const liveBtn = h('button', { class: 'btn sm', type: 'button', 'aria-pressed': 'false', title: 'Draw on the board and let the plotter follow',
+    onClick: () => { live.setOn(!live.on); liveBtn.setAttribute('aria-pressed', String(live.on)); store.set({ target: null }); invalidate(); } }, icon('pen'), 'Live draw');
   const bar = h('div', { class: 'board-bar' },
     vbtn('All', 'Show the whole machine including the motors', () => fit('all')),
     vbtn('Board', 'Zoom to the board', () => fit('board')),
     vbtn('', 'Zoom in', () => zoomBy(1.4), 'plus'), vbtn('', 'Zoom out', () => zoomBy(1 / 1.4), 'minus'),
-    h('span', { class: 'sp' }), menuBtn, menu);
+    h('span', { class: 'sp' }), liveBtn, menuBtn, menu);
   const cam = mountBoardCam(bar, () => invalidate(), () => Math.min(1800, Math.max(400, (store.get('config')?.board?.width_mm ?? 1500) * view.scale * dpr)));
   let ga = 1;                                          // Opacity of preview and trace (camera blend)
   root.append(bar, note, wrap);
   mountTargetPopover(wrap, store, () => ({ w2s, s2w, W, H }));
+  mountLiveBar(wrap);
+  onLiveInk(() => invalidate());
 
   /* ---------- Theme & size ---------- */
   function readTheme() {
@@ -118,7 +123,7 @@ export function mountBoard(root) {
     if (!cfg) return;
     ctx.save();
     ctx.beginPath(); ctx.rect(RL, 0, W - RL, H - RB); ctx.clip();
-    drawBoard(cfg); cam.draw(ctx, w2s, view.scale); ga = cam.inkAlpha(); drawPreview(cfg); drawTrace(cfg); ga = 1; drawMachine(cfg); drawCamTrack(); drawCalibration(ctx, w2s, th, viewing('kalib') ? store.get('calib') : null, view, W, RL); drawTarget(); drawHover();
+    drawBoard(cfg); cam.draw(ctx, w2s, view.scale); ga = cam.inkAlpha(); drawPreview(cfg); drawTrace(cfg); drawLive(cfg); ga = 1; drawMachine(cfg); drawCamTrack(); drawCalibration(ctx, w2s, th, viewing('kalib') ? store.get('calib') : null, view, W, RL); drawTarget(); drawHover();
     ctx.restore();
     drawRulers();
   }
@@ -189,6 +194,23 @@ export function mountBoard(root) {
       else { ctx.strokeStyle = th.belt; ctx.lineWidth = 1; ctx.globalAlpha = .55 * ga; ctx.setLineDash([3, 4]); }
       ctx.stroke();
       i = j;
+    }
+    ctx.globalAlpha = 1; ctx.setLineDash([]);
+  }
+
+  /** Strokes drawn in live mode: solid while drawing/queued, faint once sent (the plotter's own trace takes over). */
+  function drawLive(cfg) {
+    if (!live.strokes.length) return;
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    for (const st of live.strokes) {
+      if (st.pts.length < 1) continue;
+      const sent = st.state === 'sent';
+      ctx.strokeStyle = colorHex(cfg, st.color); ctx.lineWidth = penPx(cfg, st.color, 1.6);
+      ctx.globalAlpha = sent ? 0.3 : 0.95; ctx.setLineDash(st.state === 'queued' ? [6, 4] : []);
+      ctx.beginPath(); ctx.moveTo(...w2s(...st.pts[0]));
+      if (st.pts.length === 1) ctx.lineTo(...w2s(st.pts[0][0] + 0.01, st.pts[0][1]));
+      for (let i = 1; i < st.pts.length; i++) ctx.lineTo(...w2s(...st.pts[i]));
+      ctx.stroke();
     }
     ctx.globalAlpha = 1; ctx.setLineDash([]);
   }
@@ -315,13 +337,23 @@ export function mountBoard(root) {
     readout.textContent = txt; readout.hidden = false;
   }
 
+  let liveDown = null;                                 // pointer id of the stroke being drawn in live mode
   canvas.addEventListener('pointerdown', (e) => {
-    try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetisch */ }
+    if (live.on) {
+      const p = local(e);
+      if (liveDown == null && e.button === 0 && p[0] >= RL && p[1] <= H - RB) {
+        try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
+        liveDown = e.pointerId; live.begin(...s2w(...p));
+      }
+      return;
+    }
+    try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
     ptrs.set(e.pointerId, local(e));
     if (ptrs.size === 1) { startPt = local(e); moved = false; }
     if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) }; moved = true; }
   });
   canvas.addEventListener('pointermove', (e) => {
+    if (liveDown === e.pointerId) { const q = local(e); live.move(...s2w(...q)); hover = s2w(...q); updateReadout(); return; }
     const p = local(e);
     if (e.pointerType === 'mouse' || !ptrs.size) { hover = p[0] >= RL && p[1] <= H - RB ? s2w(...p) : null; updateReadout(); invalidate(); }
     if (!ptrs.has(e.pointerId)) return;
@@ -336,6 +368,7 @@ export function mountBoard(root) {
     }
   });
   const end = (e) => {
+    if (liveDown === e.pointerId) { liveDown = null; live.end(); return; }
     const was = ptrs.size;
     ptrs.delete(e.pointerId);
     if (ptrs.size < 2) pinch = null;

@@ -79,6 +79,7 @@ class PlanBody(_Body):
     dry_run: bool = False
     speed_scale: float = 1.0
     name: str | None = None
+    live: bool = False            # live drawing: keep the stroke order and do not park after the job
 
 
 class Hub:

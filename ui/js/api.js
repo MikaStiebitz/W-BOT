@@ -114,6 +114,7 @@ export const api = {
   cameraCalibrate: (body) => request('POST', '/camera/calibrate', body),
   cameraMarkers: () => request('POST', '/camera/calibrate/markers'),
   cameraUncalibrate: () => request('DELETE', '/camera/calibrate'),
+  gondolaLocate: (apply = false, o) => request('POST', '/camera/gondola/locate', { apply }, o).then(applyState),
   autoSetup: () => request('POST', '/camera/auto-setup'),
   cameraMotors: () => get('/camera/motors/suggest'),
   cameraAnchors: (body) => request('POST', '/camera/anchors', body),

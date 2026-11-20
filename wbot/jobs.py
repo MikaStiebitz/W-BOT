@@ -99,7 +99,9 @@ class JobManager:
     def preview(self, body: dict) -> dict:
         d = self.resolve(body)
         mp, real = self._mapping()
-        opts = PlanOptions(dry_run=bool(body.get("dry_run")), speed_scale=float(body.get("speed_scale") or 1.0))
+        live = bool(body.get("live"))
+        opts = PlanOptions(dry_run=bool(body.get("dry_run")), speed_scale=float(body.get("speed_scale") or 1.0),
+                           optimize=not live, park_at_end=not live)
         p = make_plan(d, self.m.cfg, mp, opts)
         warnings = list(p.warnings)
         if not real:
@@ -119,8 +121,10 @@ class JobManager:
                 raise MachineError("The machine is not ready (Idle required).", "not_idle")
             d = self.resolve(body)
             slot = m.revolver_slot()
+            live = bool(body.get("live"))
             opts = PlanOptions(dry_run=bool(body.get("dry_run")),
                                speed_scale=float(body.get("speed_scale") or 1.0),
+                               optimize=not live, park_at_end=not live,
                                start_phys=m.phys_xy(),
                                current_slot=None if slot is None else slot - 1)
             plan = make_plan(d, m.cfg, mp, opts)

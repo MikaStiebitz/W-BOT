@@ -241,3 +241,12 @@ details.acc[open] > summary { border-bottom: 1px solid var(--line); }
 .conn-pop { position: absolute; z-index: 40; top: calc(100% + 8px); left: 0; width: min(360px, calc(100vw - 24px)); padding: var(--sp-3); border-radius: var(--r-m); background: var(--surface); border: 1px solid var(--line-strong); box-shadow: var(--shadow); display: flex; flex-direction: column; gap: var(--sp-3); }
 .conn-pop[hidden] { display: none; }
 .pos-chip { font-family: var(--font-mono); }
+
+/* Live draw strip over the board */
+.live-bar { position: absolute; z-index: 6; left: 50px; top: 8px; right: 8px; display: flex; flex-direction: column; gap: 6px; padding: 6px var(--sp-3);
+  border-radius: var(--r-m); background: color-mix(in srgb, var(--surface) 92%, transparent); border: 1px solid var(--line-strong); box-shadow: var(--shadow); width: fit-content; max-width: calc(100% - 58px); }
+.live-bar[hidden] { display: none; }
+.live-row { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+.live-hint { font-size: 13.5px; font-weight: 600; }
+.live-hint.warn { color: var(--warn); }
+.live-bar .pen-dot { width: 28px; height: 28px; }

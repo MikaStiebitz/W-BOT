@@ -132,9 +132,16 @@ export function mountSetup(root) {
     await api.reference(x, y);
     toast('Gondola position set.', 'ok');
   }));
+  const findBtn = h('button', { class: 'btn', type: 'button', title: 'Uses the camera: finds where the two belts meet' }, icon('camera'), 'Find with the camera');
+  findBtn.addEventListener('click', () => run(findBtn, async () => {
+    await api.gondolaLocate(true);
+    const p = store.get('state')?.reference?.physical;
+    mark('position', 'ok', p ? `X ${fmt(p[0], 0)} · Y ${fmt(p[1], 0)} mm (camera)` : 'set');
+    toast('Gondola position set from the camera.', 'ok');
+  }));
   const posBox = h('details', { class: 'more' }, h('summary', null, 'Gondola position'),
-    h('div', { class: 'stack more-body' }, h('p', { class: 'muted', style: { fontSize: '14px' } }, 'Tell the software where the gondola hangs right now. You can also click that spot on the board.'),
-      h('div', { class: 'grid2' }, px.el, py.el), posBtn));
+    h('div', { class: 'stack more-body' }, h('p', { class: 'muted', style: { fontSize: '14px' } }, 'Tell the software where the gondola hangs right now, find it with the camera, or click that spot on the board.'),
+      findBtn, h('div', { class: 'grid2' }, px.el, py.el), posBtn));
 
   async function stepPosition() {
     const s = store.get('state');
@@ -144,7 +151,11 @@ export function mountSetup(root) {
       if (s?.connection?.transport === 'sim') {
         const info = store.get('simInfo') ?? await api.simulator({ quiet: true }).catch(() => null);
         at = info?.physical ?? s?.reference?.boot_physical ?? [0, 0];
-      } else if (tr?.pen && Date.now() / 1000 - tr.t < 3) at = tr.pen;
+      } else {
+        try { await api.gondolaLocate(true, { quiet: true }); }          // the camera sees where the belts meet
+        catch { if (tr?.pen && Date.now() / 1000 - tr.t < 3) at = tr.pen; }
+        if (store.get('state')?.reference?.set) { const p = store.get('state').reference.physical; mark('position', 'ok', `X ${fmt(p[0], 0)} · Y ${fmt(p[1], 0)} mm (camera)`); return true; }
+      }
       if (!at) { mark('position', 'warn', 'Click where the gondola hangs on the board, or enter it below.'); posBox.open = true; return false; }
       try { await api.reference(at[0], at[1]); }
       catch (e) { mark('position', 'err', 'Rejected (see the message). Enter where the gondola really hangs below.'); posBox.open = true; return false; }

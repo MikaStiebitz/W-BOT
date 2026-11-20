@@ -6,6 +6,7 @@ import { api } from '../api.js';
 import { run, gate, toast, notice, clearNotice, confirmDialog } from '../ui.js';
 import { numField, selectField, toggle, slider, segmented, swatch } from '../widgets.js';
 import { caps } from '../caps.js';
+import { isLiveJob } from '../live.js';
 
 const JOB_LABEL = { planning: 'Planning …', running: 'Drawing', paused: 'Paused', done: 'Done', cancelled: 'Cancelled', error: 'Error' };
 const DEFAULT_LAYOUT = { scale: 1, rotate: 0, dx: 0, dy: 0, fit: true };
@@ -264,7 +265,7 @@ export function mountDraw(root) {
       jobInfo.textContent = `${fmt(p * 100, 0)} %  ·  ${fmtDur(job.elapsed_s)} elapsed${active ? `  ·  ~${fmtDur(job.eta_s)} left` : ''}`;
       jobMsg.textContent = job.message ?? '';
       if (lastJobState && lastJobState !== job.state) {
-        if (job.state === 'done') notice('job', 'Drawing finished.', 'ok');
+        if (job.state === 'done' && !isLiveJob(job)) notice('job', 'Drawing finished.', 'ok');
         if (job.state === 'error') notice('job', `The job stopped: ${job.message || 'unknown error'}`, 'error');
       }
       lastJobState = job.state;
