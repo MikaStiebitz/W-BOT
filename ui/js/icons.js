@@ -29,6 +29,8 @@ const P = {
   send: 'M4 12l16-8-6 16-3-7z',
   save: 'M5 4h12l3 3v13H5zM8 4v5h8V4M8 20v-6h8v6',
   logo: 'M3 5l9 12 9-12M12 17v0',
+  camera: 'M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z',
+  print: 'M7 9V3h10v6M7 17H4v-8h16v8h-3M7 14h10v7H7z',
 };
 
 export function icon(name, cls = 'icon') {

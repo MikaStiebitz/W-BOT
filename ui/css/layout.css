@@ -233,3 +233,16 @@ canvas.spark { width: 100%; height: 70px; display: block; background: var(--surf
 .diff dt { color: var(--text-2); }
 .diff dd { margin: 0; font-family: var(--font-mono); font-size: 13px; text-align: right; overflow-wrap: anywhere; }
 .diff dd b { color: var(--accent); }
+
+/* ---------- Kamera ---------- */
+.cam-wrap { position: relative; width: 100%; min-height: 120px; border-radius: var(--r-m); overflow: hidden; background: #20262b; border: 1px solid var(--line-strong); }
+.cam-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.cam-msg { position: absolute; inset: auto 8px 8px 8px; padding: 6px 10px; border-radius: var(--r-s); background: rgb(0 0 0 / .6); color: #fff; font-size: 13px; }
+.cam-devs { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--sp-2); }
+.cam-dev { display: flex; flex-direction: column; gap: 4px; padding: 6px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface-2); cursor: pointer; font-size: 12.5px; text-align: left; color: var(--text); }
+.cam-dev[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.cam-dev img { width: 100%; border-radius: var(--r-s); display: block; }
+.cam-pts { display: grid; grid-template-columns: auto 1fr 1fr; gap: 6px 8px; align-items: center; font-size: 13px; }
+.cam-pts input { width: 100%; }
+.tape-row { display: grid; grid-template-columns: 56px 120px 100px 1fr; gap: 6px; align-items: center; font-size: 14px; }
+.tape-row.out { color: var(--danger); }

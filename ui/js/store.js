@@ -57,6 +57,10 @@ export const store = createStore({
   logs: [],             // {n,level,text,t}                  (mutiert, dann touch('logs'))
   logSeq: 0,
   calib: null,          // Kalibrier-Overlay {targets, measured, hot, result, rowIdx}
+  camera: null,         // GET /api/camera (Quelle, Geometrie, Abdeckung)
+  camTrack: null,       // WS "camera": Gondel-Marker {t, seen, soll, pen, dev_mm}
+  autocal: null,        // WS "autocal" / GET /api/camera/autocal
+  camFrame: 0,          // Zähler: neues Kamerabild für die Brettansicht
   target: null,         // angeklickter Brettpunkt {x,y,sx,sy}
   tab: lsGet('wbot-tab', 'fahren'),
   step: lsGet('wbot-step', 10),

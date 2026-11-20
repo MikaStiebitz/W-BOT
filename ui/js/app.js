@@ -9,6 +9,7 @@ import { mountJog } from './panels/jog.js';
 import { mountServo } from './panels/servo.js';
 import { mountPatterns } from './panels/patterns.js';
 import { mountCalibration } from './panels/calibration.js';
+import { mountCamera } from './panels/camera.js';
 import { mountSimulator } from './panels/simulator.js';
 import { mountConsole } from './panels/console.js';
 import { mountSettings } from './panels/settings.js';
@@ -18,6 +19,7 @@ const TABS = [
   { id: 'servo', label: 'Servos', mount: mountServo },
   { id: 'bilder', label: 'Testbilder', mount: mountPatterns },
   { id: 'kalib', label: 'Kalibrieren', mount: mountCalibration },
+  { id: 'kamera', label: 'Kamera', mount: mountCamera },
   { id: 'sim', label: 'Simulator', mount: mountSimulator, when: (s) => s?.connection?.transport === 'sim' && s.connection.status === 'connected' },
   { id: 'konsole', label: 'Konsole', mount: mountConsole },
   { id: 'einst', label: 'Einstellungen', mount: mountSettings },
@@ -96,6 +98,8 @@ function onMessage(msg) {
     case 'state': store.set({ state: msg.data }); onState(msg.data); break;
     case 'log': pushLog(msg); break;
     case 'job': store.set({ job: msg.data }); break;
+    case 'camera': store.set({ camTrack: msg.data }); break;
+    case 'autocal': store.set({ autocal: msg.data }); break;
     case 'trace': {
       const d = msg.data || {};
       if (d.clear) { store.get('trace').length = 0; store.touch('trace'); }
@@ -108,7 +112,8 @@ function onMessage(msg) {
 
 async function refreshAll(first = false) {
   const q = { quiet: !first };
-  const [st, job, cfg, pats, ports] = await Promise.allSettled([api.state(q), api.job({ quiet: true }), api.config(q), api.patterns({ quiet: true }), api.ports({ quiet: true })]);
+  const [st, job, cfg, pats, ports, cam] = await Promise.allSettled([api.state(q), api.job({ quiet: true }), api.config(q), api.patterns({ quiet: true }), api.ports({ quiet: true }), api.camera({ quiet: true })]);
+  if (cam.status === 'fulfilled') store.set({ camera: cam.value });
   if (st.status === 'fulfilled') onState(st.value);
   if (job.status === 'fulfilled') store.set({ job: job.value });
   if (cfg.status === 'fulfilled') {

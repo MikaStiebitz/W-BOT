@@ -27,7 +27,8 @@
      GET  /api/calibration/targets?n_x&n_y&inset_mm -> {targets:[[x,y]], pattern?:{id,params}}   (Reiter Kalibrieren)
      POST /api/calibration/fit {measurements:[{target,measured}], free:null} -> CalibResult
      POST /api/calibration/apply (gleicher Body)       -> {applied, result, config}
-     WS   /ws  <- {type:"state"|"log"|"job"|"trace", data|...}           (Client sendet nichts)
+     Kamera und Maßband-Kalibrierung: siehe Liste in wbot/camera_api.py (GET/PUT /api/camera, /api/camera/frame.jpg, ...)
+     WS   /ws  <- {type:"state"|"log"|"job"|"trace"|"camera"|"autocal", data|...}   (Client sendet nichts)
 
    NICHT benutzt: POST /api/servo (die UI nutzt /api/pen {angle} und /api/revolver {angle};
    /api/servo hebt laut Backend ebenfalls den Stift vor dem Revolver, ist aber doppelt gemoppelt).
@@ -116,6 +117,26 @@ export const api = {
   calTargets: (nx, ny, inset, o) => get(`/calibration/targets?n_x=${nx}&n_y=${ny}&inset_mm=${inset}`, o),
   calFit: (body) => request('POST', '/calibration/fit', body),
   calApply: (body) => request('POST', '/calibration/apply', body),
+  // Kamera (wbot/camera_api.py)
+  camera: (o) => get('/camera', o),
+  cameraPut: (patch) => request('PUT', '/camera', patch),
+  cameraDevices: () => get('/camera/devices'),
+  cameraSuggest: () => get('/camera/suggest-board'),
+  cameraCalibrate: (body) => request('POST', '/camera/calibrate', body),
+  cameraMarkers: () => request('POST', '/camera/calibrate/markers'),
+  cameraUncalibrate: () => request('DELETE', '/camera/calibrate'),
+  lensCapture: (cols, rows) => request('POST', '/camera/lens/capture', { cols, rows }),
+  lensCompute: (square_mm) => request('POST', '/camera/lens/compute', { square_mm }),
+  lensClear: () => request('DELETE', '/camera/lens'),
+  learnOffset: () => request('POST', '/camera/track/learn-offset'),
+  latency: () => request('POST', '/camera/track/latency'),
+  cameraMeasure: (body) => request('POST', '/camera/measure', body),
+  autocal: (body) => request('POST', '/camera/autocal', body),
+  autocalState: (o) => get('/camera/autocal', o),
+  autocalCancel: () => request('POST', '/camera/autocal/cancel'),
+  tapePlan: (cols, rows, arm) => get(`/calibration/tape?cols=${cols}&rows=${rows}&arm_mm=${arm}`),
+  tapeFit: (body) => request('POST', '/calibration/tape/fit', body),
+  tapeApply: (body) => request('POST', '/calibration/tape/apply', body),
 };
 
 /* ---------- WebSocket mit Backoff ---------- */

@@ -6,6 +6,7 @@ import { colorHex } from './widgets.js';
 import { mountTargetPopover } from './board-pop.js';
 import { strokesOf } from './drawing.js';
 import { drawCalibration } from './board-calib.js';
+import { mountBoardCam } from './board-cam.js';
 
 const RL = 42, RB = 24, PAD = 12;                       // Lineal links / unten, Rand
 const NICE = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
@@ -47,6 +48,8 @@ export function mountBoard(root) {
     tog('grid', 'Raster', 'Raster ein/aus'), tog('preview', 'Vorschau', 'Testbild-Vorschau ein/aus'),
     tog('travel', 'Fahrwege', 'Leerfahrten (Stift oben) zeigen'), tog('firmware', 'FW-Position', 'Position, die die Firmware glaubt'),
     h('button', { class: 'btn sm', type: 'button', title: 'Gezeichnete Spur aus der Ansicht löschen', onClick: () => { store.get('trace').length = 0; store.touch('trace'); } }, icon('trash'), 'Spur löschen'));
+  const cam = mountBoardCam(bar, () => invalidate(), () => Math.min(1800, Math.max(400, (store.get('config')?.board?.width_mm ?? 1500) * view.scale * dpr)));
+  let ga = 1;                                          // Deckkraft von Vorschau und Spur (Kamera-Überblendung)
   root.append(bar, note, wrap);
   mountTargetPopover(wrap, store, () => ({ w2s, s2w, W, H }));
 
@@ -111,7 +114,7 @@ export function mountBoard(root) {
     if (!cfg) return;
     ctx.save();
     ctx.beginPath(); ctx.rect(RL, 0, W - RL, H - RB); ctx.clip();
-    drawBoard(cfg); drawPreview(cfg); drawTrace(cfg); drawMachine(cfg); drawCalibration(ctx, w2s, th, store.get('tab') === 'kalib' ? store.get('calib') : null, view, W, RL); drawTarget(); drawHover();
+    drawBoard(cfg); cam.draw(ctx, w2s, view.scale); ga = cam.inkAlpha(); drawPreview(cfg); drawTrace(cfg); ga = 1; drawMachine(cfg); drawCamTrack(); drawCalibration(ctx, w2s, th, store.get('tab') === 'kalib' ? store.get('calib') : null, view, W, RL); drawTarget(); drawHover();
     ctx.restore();
     drawRulers();
   }
@@ -151,11 +154,11 @@ export function mountBoard(root) {
       const pts = s.points;
       if (pts.length < 1) continue;
       if (opts.travel && last) {
-        ctx.setLineDash([4, 4]); ctx.strokeStyle = th.belt; ctx.lineWidth = 1; ctx.globalAlpha = .6;
+        ctx.setLineDash([4, 4]); ctx.strokeStyle = th.belt; ctx.lineWidth = 1; ctx.globalAlpha = .6 * ga;
         ctx.beginPath(); ctx.moveTo(...w2s(...last)); ctx.lineTo(...w2s(...pts[0])); ctx.stroke();
         ctx.setLineDash([]); ctx.globalAlpha = 1; ctx.lineWidth = 1.4;
       }
-      ctx.strokeStyle = colorHex(cfg, s.color); ctx.globalAlpha = .8;
+      ctx.strokeStyle = colorHex(cfg, s.color); ctx.globalAlpha = .8 * ga;
       ctx.beginPath(); ctx.moveTo(...w2s(...pts[0]));
       for (let i = 1; i < pts.length; i++) ctx.lineTo(...w2s(...pts[i]));
       ctx.stroke(); ctx.globalAlpha = 1;
@@ -175,8 +178,8 @@ export function mountBoard(root) {
       ctx.beginPath(); ctx.moveTo(...w2s(s[0], s[1]));
       let j = i;
       while (j < n && !!segs[j][4] === down && segs[j][5] === c) { ctx.lineTo(...w2s(segs[j][2], segs[j][3])); j++; }
-      if (down) { ctx.strokeStyle = colorHex(cfg, c); ctx.lineWidth = 2.6; ctx.globalAlpha = 1; ctx.setLineDash([]); }
-      else { ctx.strokeStyle = th.belt; ctx.lineWidth = 1; ctx.globalAlpha = .55; ctx.setLineDash([3, 4]); }
+      if (down) { ctx.strokeStyle = colorHex(cfg, c); ctx.lineWidth = 2.6; ctx.globalAlpha = ga; ctx.setLineDash([]); }
+      else { ctx.strokeStyle = th.belt; ctx.lineWidth = 1; ctx.globalAlpha = .55 * ga; ctx.setLineDash([3, 4]); }
       ctx.stroke();
       i = j;
     }
@@ -234,6 +237,16 @@ export function mountBoard(root) {
       ctx.beginPath(); ctx.arc(px, py, 8, 0, 7); ctx.fillStyle = th.surface; ctx.fill(); ctx.stroke();
       if (down) { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(px, py, 4.5, 0, 7); ctx.fill(); }
     }
+  }
+
+  function drawCamTrack() {          // Gondel-Marker: wo die Kamera den Stift sieht (Kreis) und die Abweichung zur Soll-Position
+    const tr = store.get('camTrack');
+    if (!tr?.pen || Date.now() / 1000 - tr.t > 3) return;
+    const [x, y] = w2s(...tr.pen);
+    ctx.strokeStyle = '#1f6feb'; ctx.lineWidth = 2.2; ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(x, y, 11, 0, 7); ctx.stroke();
+    if (tr.soll) { const [sx, sy] = w2s(...tr.soll); ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(x, y); ctx.stroke(); }
+    if (tr.dev_mm != null && !tr.moving) label(`Kamera ${fmt(tr.dev_mm, 1)} mm`, x + 14, y - 12, '#1f6feb');
   }
 
   function drawTarget() {
@@ -348,7 +361,7 @@ export function mountBoard(root) {
     } else simChip.hidden = true;
   }
 
-  store.on(['state', 'config', 'preview', 'trace', 'target', 'calib', 'tab'], () => { updateNotes(); updateReadout(); invalidate(); });
+  store.on(['state', 'config', 'preview', 'trace', 'target', 'calib', 'tab', 'camTrack'], () => { updateNotes(); updateReadout(); invalidate(); });
   store.on('config', () => { if (view.mode !== 'user') fit(view.mode); });
   readTheme(); resize(); updateNotes();
 }

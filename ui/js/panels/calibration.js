@@ -6,6 +6,7 @@ import { api } from '../api.js';
 import { run, gate, toast, confirmDialog } from '../ui.js';
 import { numField } from '../widgets.js';
 import { caps } from '../caps.js';
+import { mountTape } from './tape.js';
 
 const FREE_LABEL = { anchor_left: 'Anker links', anchor_right: 'Anker rechts', scale: 'Riemenmaß links und rechts', scale_left: 'Riemenmaß links',
   scale_right: 'Riemenmaß rechts', pen_offset: 'Stiftversatz', radius: 'Scheibenradius', reference: 'Referenz' };
@@ -65,6 +66,17 @@ export function mountCalibration(root) {
   const clearBtn = h('button', { class: 'btn sm', type: 'button', onClick: () => {
     rows.forEach((r) => { r.xi.value = ''; r.yi.value = ''; }); const all = saved(); delete all[sig()]; lsSet('wbot-calib', all); changed();
   } }, icon('trash'), 'Messwerte löschen');
+
+  const camBtn = h('button', { class: 'btn sm', type: 'button', title: 'Die Kamera misst die gezeichneten Kreuze (Reiter Kamera: erst einmessen). Gondel vorher aus dem Weg fahren.' }, icon('camera'), 'Mit Kamera messen');
+  camBtn.addEventListener('click', () => run(camBtn, async () => {
+    const r = await api.cameraMeasure({ targets, arm_mm: grid.inset });
+    let n = 0;
+    r.points.forEach((q, i) => { if (q.measured && rows[i]) { rows[i].xi.value = fmt(q.measured[0], 2); rows[i].yi.value = fmt(q.measured[1], 2); n++; } });
+    const hidden = r.points.filter((q) => q.status === 'verdeckt').length;
+    toast(`Kamera: ${n} von ${r.total} Kreuzen gemessen${hidden ? `, ${hidden} von der Gondel verdeckt (Gondel wegfahren und noch einmal)` : ''}.`, n ? 'ok' : 'error');
+    for (const w of r.warnings ?? []) toast(w, 'info');
+    changed();
+  }));
 
   function renderTable() {
     const sv = saved()[sig()] ?? [];
@@ -186,6 +198,8 @@ export function mountCalibration(root) {
     count.textContent = `${meas.length} von ${targets.length} Punkten gemessen. Leere Zeilen werden übersprungen. Mindestens 3, besser 12 bis 20.`;
     const fitWhy = !c.connected ? 'Nicht verbunden. Die Auswertung braucht die Referenz der Maschine.' : !c.referenced ? 'Keine Referenz gesetzt.' : meas.length < 3 ? 'Mindestens 3 Punkte mit X und Y eintragen.' : '';
     gate(fitBtn, fitWhy); fitNote.textContent = fitWhy;
+    const cam = store.get('camera');
+    gate(camBtn, !cam?.calibrated ? 'Erst im Reiter Kamera eine Kamera wählen und einmessen.' : '');
     const hasFix = !!result && !result.stale && !applied && (Object.keys(result.patch ?? {}).length || result.reference_correction?.some((v) => v));
     const applyWhy = !result ? 'Erst auswerten.' : result.stale ? 'Messwerte geändert oder bereits übernommen. Erst neu auswerten.' : !hasFix ? 'Kein Korrekturvorschlag vorhanden.' : '';
     gate(applyBtn, applyWhy); applyBtn.classList.toggle('primary', !applyWhy); applyNote.textContent = applyWhy;
@@ -204,10 +218,11 @@ export function mountCalibration(root) {
       h('div', { class: 'grid2' }, drawBtn, dryBtn), drawNote, progress, jobLine),
     sect('2 Messwerte eintragen',
       h('p', { class: 'muted', style: { fontSize: '14px' } }, 'Miss den Abstand jeder Kreuzmitte von der linken unteren Ecke des Zeichenbereichs: X nach rechts, Y nach oben, in mm. Die nummerierten Markierungen auf der Brettansicht zeigen, welche Zeile zu welchem Kreuz gehört. Komma oder Punkt sind erlaubt.'),
-      table, count, h('div', { class: 'row' }, clearBtn)),
+      table, count, h('div', { class: 'row' }, clearBtn, camBtn)),
     sect('3 Auswerten', fitBtn, fitNote, out),
     sect('4 Übernehmen', applyBtn, applyNote, afterHint));
+  mountTape(root, sect);
 
-  store.on(['state', 'job', 'config'], paintAll);
+  store.on(['state', 'job', 'config', 'camera'], paintAll);
   loadTargets();
 }
