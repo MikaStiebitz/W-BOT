@@ -25,6 +25,7 @@ export function frameLoop({ view = 'raw', width = null, fps = 10, onFrame, onErr
       const bmp = await createImageBitmap(blob);
       onFrame?.(bmp, { seq: Number(res.headers.get('X-Frame-Seq')), t: Number(res.headers.get('X-Frame-T')) });
     } catch (e) {
+      if (e instanceof TypeError) e = new Error('Camera picture not reachable (server restarting?). Retrying ...');
       if (Date.now() - lastErr > 3000) { lastErr = Date.now(); onError?.(e); }
       busy = false;
       if (on) timer = setTimeout(tick, 1500);

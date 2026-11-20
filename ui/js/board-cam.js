@@ -4,7 +4,6 @@ import { h, lsGet, lsSet } from './util.js';
 import { icon } from './icons.js';
 import { store } from './store.js';
 import { frameLoop } from './camera.js';
-import { toast } from './ui.js';
 
 export function mountBoardCam(bar, invalidate, sizeHint) {
   const o = { on: false, blend: 0.6, skeleton: true, ...lsGet('wbot-board-cam', {}) };
@@ -13,11 +12,13 @@ export function mountBoardCam(bar, invalidate, sizeHint) {
   const btn = h('button', { class: 'btn sm', type: 'button', 'aria-pressed': String(o.on), title: 'Show the straightened camera picture under the drawing' }, icon('camera'), 'Camera');
   const range = h('input', { type: 'range', min: 0, max: 100, step: 1, value: String(Math.round(o.blend * 100)), 'aria-label': 'Blend: drawing to camera', title: 'Left: drawing, right: camera', style: { width: '110px' } });
   const skel = h('button', { class: 'btn sm', type: 'button', 'aria-pressed': String(o.skeleton), title: 'Keep preview and trace clearly visible over the camera picture' }, 'Skeleton');
-  const grp = h('span', { class: 'row', style: { gap: '6px', alignItems: 'center', flexWrap: 'nowrap' } }, h('span', { class: 'muted', style: { fontSize: '12px' } }, 'Drawing'), range, h('span', { class: 'muted', style: { fontSize: '12px' } }, 'Camera'), skel);
+  const note = h('span', { class: 'muted', style: { fontSize: '12px' }, hidden: true }, 'reconnecting ...');
+  const grp = h('span', { class: 'row', style: { gap: '6px', alignItems: 'center', flexWrap: 'nowrap' } }, h('span', { class: 'muted', style: { fontSize: '12px' } }, 'Drawing'), range, h('span', { class: 'muted', style: { fontSize: '12px' } }, 'Camera'), skel, note);
   bar.append(btn, grp);
 
-  const loop = frameLoop({ view: 'board', fps: 6, width: sizeHint, onFrame: (b) => { bmp?.close?.(); bmp = b; invalidate(); },
-    onError: (e) => { if (o.on) toast(`Camera: ${e.message}`, 'error'); } });
+  // no error pop-ups: the loop retries by itself (server restart, camera re-opening); a quiet hint is enough
+  const loop = frameLoop({ view: 'board', fps: 6, width: sizeHint, onFrame: (b) => { bmp?.close?.(); bmp = b; note.hidden = true; invalidate(); },
+    onError: (e) => { note.hidden = false; note.title = e.message; } });
 
   function sync() {
     const cam = store.get('camera'), ready = !!cam?.calibrated && !!cam?.source;
