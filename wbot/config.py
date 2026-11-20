@@ -166,15 +166,36 @@ class Serial(_Model):
     rx_buffer_bytes: int = 127
 
 
+class Wifi(_Model):
+    """FluidNC over WiFi. No authentication exists on these ports - trusted LAN only."""
+    host: str = "fluidnc.local"
+    port: int | None = None                # None: 23 (telnet) / 81 (websocket)
+    protocol: Literal["telnet", "websocket"] = "telnet"
+
+    @property
+    def effective_port(self) -> int:
+        return self.port or {"telnet": 23, "websocket": 81}[self.protocol]
+
+
 class Connection(_Model):
-    transport: Literal["serial", "sim"] = "sim"
+    transport: Literal["serial", "sim", "wifi"] = "sim"
     serial: Serial = Field(default_factory=Serial)
+    wifi: Wifi = Field(default_factory=Wifi)
     status_poll_hz: float = 10.0
 
 
 class Api(_Model):
     host: str = "127.0.0.1"
     port: int = 8000
+
+
+class Mcp(_Model):
+    """AI control via MCP (wbot/mcp_server.py). Read live on every tool call."""
+    enabled: bool = True                  # False: /mcp answers 503, the stdio server only offers emergency_stop
+    allow_motion: bool = True             # False = read-only/preview-only kill switch (nothing moves)
+    max_strokes: int = Field(2000, ge=1)
+    max_points: int = Field(200000, ge=1)
+    require_confirm_real_hardware: bool = False   # True: drawing on a serial/wifi board needs confirm=true
 
 
 class Config(_Model):
@@ -192,6 +213,7 @@ class Config(_Model):
     ])
     connection: Connection = Field(default_factory=Connection)
     api: Api = Field(default_factory=Api)
+    mcp: Mcp = Field(default_factory=Mcp)
 
     @field_validator("colors")
     @classmethod

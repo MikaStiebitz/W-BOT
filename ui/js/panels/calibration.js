@@ -48,7 +48,7 @@ export function mountCalibration(root) {
 
   async function start(dry) {
     if (!pattern) return;
-    if (!dry && store.get('state')?.connection?.transport === 'serial') {
+    if (!dry && ['serial', 'wifi'].includes(store.get('state')?.connection?.transport)) {
       const ok = await confirmDialog({ title: 'Messkreuze zeichnen?', text: 'Die echte Maschine fährt los und zeichnet die Kreuze. Gondel und Brett frei? Mit Not-Halt (Leertaste) lässt sich jederzeit stoppen.', ok: 'Zeichnen starten' });
       if (!ok) return;
     }

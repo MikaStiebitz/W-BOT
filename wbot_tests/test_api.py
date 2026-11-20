@@ -135,3 +135,14 @@ def test_shifted_boot_position_is_equally_accurate():
         assert wait_job(c)["state"] == "done"
         assert c.get("/api/simulator").json()["job_error"]["max_mm"] < 0.1
         m.shutdown()
+
+
+def test_commands_are_refused_while_a_job_runs(client):
+    connect(client, speed=1)
+    client.post("/api/reference", json={"x": 0, "y": 0})
+    assert client.post("/api/jobs", json={"pattern": {"id": "diagonals", "params": {}}}).status_code == 200
+    r = client.post("/api/goto", json={"x": 500, "y": 400})
+    assert r.status_code == 409 and r.json()["code"] == "job_running"
+    r = client.post("/api/jobs", json={"pattern": {"id": "diagonals", "params": {}}})
+    assert r.status_code == 409 and r.json()["code"] == "job_running"
+    client.post("/api/estop")

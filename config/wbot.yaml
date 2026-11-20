@@ -92,10 +92,19 @@ colors:
   - { name: blau, hex: "#1565c0" }
 
 connection:
-  transport: sim                      # sim | serial   (serial only with explicit --port)
+  transport: sim                      # sim | serial | wifi   (serial/wifi only with explicit connect)
   serial: { port: COM3, baudrate: 115200, rx_buffer_bytes: 127 }
+  wifi: { host: fluidnc.local, port: null, protocol: telnet }   # port null = 23 (telnet) / 81 (websocket); NO authentication
   status_poll_hz: 10
 
 api:
   host: 127.0.0.1
   port: 8000
+
+# KI-Steuerung per MCP (wbot/mcp_server.py) - wird bei jedem Tool-Aufruf neu gelesen
+mcp:
+  enabled: true                       # false: /mcp antwortet 503, der stdio-Server bietet nur emergency_stop
+  allow_motion: true                  # false = nur Vorschau/Status, nichts bewegt sich (Not-Schalter)
+  max_strokes: 2000
+  max_points: 200000
+  require_confirm_real_hardware: false   # true: Zeichnen auf echter Hardware nur mit confirm=true

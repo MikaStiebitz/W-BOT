@@ -118,6 +118,26 @@ Planer-Pflichten: alles hostseitig auf `cfg.safe_rect()` begrenzt (Clip, Warnung
 
 `generate_firmware_config(cfg) -> str` (YAML im Format von `backup/config-live-2026-11-20.yaml`, plus Servo A, plus Hinweis-Kommentare), `verify_dump(cfg, dump_text) -> list[Issue]` (Abgleich mit `$CD`-Ausgabe), `xmodem_upload(client_or_link, text)` (`$Xmodem/Receive=config.yaml`), Boot-Log-Prüfung (`Kinematic system: WallPlotter`, keine `[MSG:ERR`).
 
+## WLAN-Anbindung (`tcp_link.py`, `ws_link.py`, `wifi.py`, `sim/netserver.py`)
+
+Das Board läuft am Whiteboard nur mit Strom; der PC verbindet sich per WLAN statt per COM3 (COM bleibt Rückfall).
+
+* `TcpLink(host, port=23, connect_timeout=5)`: rohes TCP, `TCP_NODELAY` (Echtzeit-Bytes nie verzögert), Keepalive (Windows `SIO_KEEPALIVE_VALS` 5 s/2 s, sonst `TCP_KEEP*`), ein Schreib-Lock, `read(timeout)` per `select`. Telnet-IAC-Sequenzen (`IAC WILL/WONT/DO/DONT x`, `IAC SB … IAC SE`, `IAC IAC`) werden zustandsbehaftet aus den Daten gefiltert und höflich abgelehnt (`DONT`/`WONT`). Hostnamen (auch mDNS `fluidnc.local`) werden getrennt aufgelöst, IPv4 zuerst; Fehler → `LinkError` mit Klartext und mDNS-Hinweis. Jeder Socketfehler → `LinkError`, `close()` idempotent.
+* `WsLink(host, port=81)`: `websockets.sync.client.connect` (v17 getestet) über einen eigenen, getunten Socket (`proxy=None`, keine Kompression, kein Library-Ping — die Wächter-Zeit des Clients genügt). Text- und Binärframes; reine ASCII-Schreibzugriffe gehen als Text-, alles mit Byte ≥ 0x80 (z. B. `0x85`) als Binärframe. Frames `PING:…`, `CURRENT_ID:…`, `ACTIVE_ID:…` werden verworfen.
+* `make_board_link(protocol, host, port=None)` wählt (Port 23/81 je Protokoll). Config: `connection.transport: wifi`, `connection.wifi: {host, port, protocol}`. API: `POST /api/connect {transport:"wifi", host, protocol?, port?}`; `state.connection.port` = `host:port`, zusätzlich `host`, `protocol`.
+* `Machine.connect("wifi", …)`: kein Reset beim Verbinden → Referenz wird für **jeden** Nicht-Sim-Transport gespeichert/wiederhergestellt (nur wenn die Firmware-Position ≤ 0,05 mm zur gespeicherten passt). Loopback-Hosts (Fake-Board) nutzen `config/state/reference-fakeboard.json`. Wächter-Zeit 8 s (seriell 5 s), Verbindungs-Timeout 10 s. Verbindungsverlust = wie seriell: `link=lost`, Job `error`, Referenz `uncertain`, Zustand `disconnected`; `connect()` räumt einen toten Client selbst auf, sodass ein Neuverbinden ohne vorheriges „Trennen“ geht. (Dazu: `jobs._finish_cancel` überschreibt einen `error`-Job nicht mehr mit `cancelled`.)
+* `wbot sim-server` (`FakeBoard`): ein `FluidNCEmulator` hinter TCP und WebSocket, einmal gebootet (Verbinden resettet nicht, kein Banner), ein Client zugleich, der neueste gewinnt, `drop_client()` als Fehlerinjektion, WebSocket sendet Housekeeping-Frames. Bind `127.0.0.1`, `--bind 0.0.0.0` nur ausdrücklich. Tests: `wbot_tests/test_tcp_link.py`, `test_ws_link.py`, `test_wifi_e2e.py`, `test_wifi_cli.py`.
+* `wbot wifi-commands --ssid S --hostname H` druckt nur die einmaligen FluidNC-Konsolenbefehle (kein Passwort).
+
+**Sicherheit:** FluidNC-Telnet/-WebSocket haben keine Authentifizierung; jeder im LAN kann das Board fahren.
+
+**UNVERIFIED an echter Hardware / v3.9.9 (zuerst prüfen):**
+1. Telnet (23) nimmt Zeilen und Echtzeit-Bytes wie seriell an und antwortet auf `?` (Annahme aus Doku/Community, nicht am Board geprüft). Ob beim Verbinden ein Willkommens-/Banner-Text kommt, ist offen (der Client verträgt ihn während des Verbindens).
+2. WebSocket: Port 81 (v3.x; ab v4 auf Port 80) laut Community-Wiki; ob das Frame-Format (Binär-/Textframes, Zeilenende pro Frame), ob die Housekeeping-Präfixe vollständig sind und ob der Server Binärframes als Eingabe akzeptiert, ist offen. Subprotokoll: keines angeboten (die WebUI nutzt evtl. `arduino`; `WsLink(subprotocols=[…])` vorhanden).
+3. Einstellungsnamen: `$Sta/SSID`, `$Sta/Password`, `$Sta/IPMode`, `$Telnet/Enable`, `$Telnet/Port`, `$Http/Enable` stehen in Community-Wikis (ältere Version); `$System/Hostname` vs. `$Hostname` und `$WiFi/Mode` vs. `$Radio/Mode` sowie ein WebSocket-Schalter sind für v3.9.9 nicht belegt (`wifi-commands` markiert sie; `$S` zeigt die echten Namen).
+4. Ob mehrere gleichzeitige Telnet-Clients erlaubt sind bzw. ein neuer den alten verdrängt (das Fake-Board: neuester gewinnt).
+5. Latenz/Aussetzer im WLAN (ESP32 Power-Save): Wächter 8 s ist eine Schätzung; bei Fehlalarmen `WIFI_WATCHDOG_S` in `machine.py` erhöhen (Not-Halt selbst ist nicht betroffen).
+
 ## Maschinen-Controller (Hauptthread) — `wbot/machine.py`
 
 `Machine(cfg)`: verbindet (sim|serial), hält Referenz/Mapping, Servo-Zustand (Stift hoch/unbekannt, Revolver-Slot), Job-Runner (Thread), Not-Halt. Alle Bewegungsbefehle laufen durch einen Sicherheits-Gate (Bereich, Referenz, Alarm, Servo-Reihenfolge).
@@ -130,7 +150,7 @@ Basis `/api`, JSON. Fehler: HTTP 4xx/5xx mit `{"error": "<Klartext, deutsch>", "
 |---|---|---|
 | GET | `/api/state` | → State (siehe unten) |
 | GET | `/api/ports` | → `[{device, description}]` |
-| POST | `/api/connect` | `{transport:"sim"\|"serial", port?, baudrate?, sim?:{speed?, physical_start?:[x,y], perturb?:{anchor_dx, anchor_dy, radius, scale_left, scale_right, pen_dx, pen_dy}}}` → State |
+| POST | `/api/connect` | `{transport:"sim"\|"serial"\|"wifi", port?, baudrate?, host?, protocol?:"telnet"\|"websocket", sim?:{speed?, physical_start?:[x,y], perturb?:{anchor_dx, anchor_dy, radius, scale_left, scale_right, pen_dx, pen_dy}}}` → State |
 | POST | `/api/disconnect` | → State |
 | POST | `/api/reference` | `{x, y}` (Stift steht jetzt physisch hier) → State |
 | POST | `/api/jog` | `{dx, dy, feed?}` mm relativ (physisch, wenn referenziert) → `{ok}` |
@@ -163,6 +183,32 @@ State:
 Job: `{id,name,state:"planning|running|paused|done|cancelled|error",dry_run,progress,line,total,elapsed_s,eta_s,message}`.
 
 WebSocket `/ws`: Server → Client JSON-Nachrichten `{"type":"state","data":State}` (≤10 Hz, bei Änderung), `{"type":"log","level":"info|warn|error|tx|rx","text":str,"t":epoch}`, `{"type":"job","data":Job}`, `{"type":"trace","data":{"seg":[x0,y0,x1,y1,down,color]}}` (Ist-Spur, nur Simulator/Status-basiert). Client sendet nichts.
+
+## KI-Steuerung per MCP (`wbot/mcp_*.py`)
+
+Ein MCP-Server (SDK `mcp` 2.x, `MCPServer`) macht den Plotter für eine KI bedienbar. Er ist ein **Client der
+REST-API** (Abschnitt oben), keine zweite Steuerung: Bewegung läuft immer über `Machine`/`JobManager` und damit durch
+Sicherheits-Gate, Referenz-Pflicht, Beschnitt und `safety.py`.
+
+* `mcp_server.py` — Werkzeuge (`get_status`, `get_board_info`, `list_patterns`, `preview_drawing`, `draw_pattern`,
+  `draw_strokes`, `draw_text`, `draw_shape(s)`, `draw_svg`, `job_status`, `pause_job`, `resume_job`, `cancel_job`,
+  `emergency_stop`, `pen_up`, `move_to`, `select_color`), Server-`instructions`, Ressourcen `wbot://board`,
+  `wbot://patterns`, stdio-Start. Nicht angeboten (Begründung im Modul-Docstring): G-Code, connect/disconnect,
+  set_reference, unlock/reset, Config, Firmware-Upload, Servo-Winkel.
+* `mcp_tools.py` — `Api` (httpx-Client; Fehler = deutsche API-Meldung als Tool-Fehler, Webserver down → klare
+  Meldung), Eingabevalidierung (Limits aus `config.mcp`), die **Draw-Pipeline** `plan_and_run`: beschneiden →
+  `POST /api/preview` (Schätzung, Warnungen) → PNG rendern → `POST /api/jobs` (kehrt sofort zurück).
+  Farben: Werkzeuge kennen nur **1-basierte** Slots/Namen (die API/Strokes 0-basiert; Umrechnung hier).
+* `mcp_shapes.py` (Formen, Schraffur mit shapely, Strichschrift), `mcp_render.py` (Pillow-PNG: Tafel, nutzbare Fläche,
+  Raster, Striche in Stiftfarben, Leerfahrten grau).
+* `mcp_mount.py` — `/mcp` (Streamable HTTP) in der FastAPI-App; ruft die API per `httpx.ASGITransport` im Prozess auf.
+  Server wird beim ersten Request gebaut (`mcp` wird erst dann importiert), Token `WBOT_MCP_TOKEN` (Bearer), sonst
+  Host-/Origin-Prüfung gegen DNS-Rebinding; `mcp.enabled=false` → 503.
+* Standalone: `python -m wbot mcp [--api URL]` (stdio) → derselbe Server, httpx gegen einen laufenden `wbot serve`.
+* Konfiguration: `config.mcp` (`enabled`, `allow_motion` = Not-Schalter, `max_strokes`, `max_points`,
+  `require_confirm_real_hardware`), bei jedem Aufruf aus `GET /api/config` gelesen.
+* Bekannte REST-Eigenheit: `POST /api/jobs`, `goto`, `pen` … **blockieren**, während ein Job läuft (sie warten auf
+  `_cmd_lock`), statt sofort `job_running` zu melden. Die MCP-Schicht prüft deshalb vorher selbst (`refuse_if_job_running`).
 
 ## Qualitätsregeln
 

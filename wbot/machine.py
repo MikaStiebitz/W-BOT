@@ -6,6 +6,7 @@ All public methods are thread-safe and return plain JSON-able data.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import threading
@@ -23,7 +24,10 @@ from .servo import ServoLimitError, ServoModel
 log = logging.getLogger(__name__)
 STATE_DIR = Path(__file__).resolve().parent.parent / "config" / "state"
 REFERENCE_FILE = STATE_DIR / "reference.json"
+FAKE_REFERENCE_FILE = STATE_DIR / "reference-fakeboard.json"   # loopback boards (sim-server) never touch the real one
+LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
 FW_MATCH_MM = 0.05
+WIFI_WATCHDOG_S = 8.0      # WiFi stalls longer than a cable; link loss still aborts jobs (Not-Halt)
 
 
 class MachineError(Exception):
@@ -45,6 +49,8 @@ class Machine:
         self.link = None
         self.transport: str | None = None
         self.port: str | None = None
+        self.host: str | None = None            # WiFi board host (None for sim/serial)
+        self.protocol: str | None = None        # "telnet" | "websocket" (WiFi only)
         self.conn_status = "disconnected"
         self.conn_error: str | None = None
         self.firmware_name: str | None = None
@@ -56,6 +62,19 @@ class Machine:
         self._last_ref_save = 0.0
         self.pen_known = False                  # pen position commanded since connect/reset
         self.sim_opts: dict = {}
+
+    @contextlib.contextmanager
+    def _cmd(self):
+        """One motion command at a time. Refuses (instead of silently queueing behind a running
+        job) so that a UI click or an AI tool call gets an immediate, clear answer."""
+        if self.jobs and self.jobs.running:
+            raise MachineError("Ein Job läuft - erst pausieren oder abbrechen.", "job_running")
+        if not self._cmd_lock.acquire(blocking=False):
+            raise MachineError("Die Maschine ist gerade beschäftigt - einen Moment bitte.", "busy")
+        try:
+            yield
+        finally:
+            self._cmd_lock.release()
 
     # ------------------------------------------------------------------ events
     def _emit(self, msg: dict) -> None:
@@ -82,8 +101,11 @@ class Machine:
         return [{"device": p["device"], "description": p.get("description", "")} for p in list_ports()]
 
     def connect(self, transport: str | None = None, port: str | None = None,
-                baudrate: int | None = None, sim: dict | None = None) -> dict:
+                baudrate: int | None = None, sim: dict | None = None,
+                host: str | None = None, protocol: str | None = None) -> dict:
         with self._lock:
+            if self.client is not None and self.client.state.link != "open":
+                self.disconnect()                # link was lost: clean up, then reconnect
             if self.client is not None:
                 raise MachineError("Bereits verbunden - erst trennen.", "already_connected")
             transport = transport or self.cfg.connection.transport
@@ -100,18 +122,24 @@ class Machine:
                     raise MachineError("Kein COM-Port gewaehlt.", "no_port", 400)
                 link = SerialLink(port, baudrate or self.cfg.connection.serial.baudrate)
                 self.port = port
+            elif transport == "wifi":
+                link = self._wifi_link(host, protocol, port)
             else:
                 raise MachineError(f"Unbekannter Transport '{transport}'.", "bad_transport", 400)
             from .fluidnc.client import FluidNCClient
+            wifi = transport == "wifi"
             client = FluidNCClient(link, rx_buffer_bytes=self.cfg.connection.serial.rx_buffer_bytes,
                                    status_hz=self.cfg.connection.status_poll_hz,
-                                   listener=self._on_client_event)
-            info = client.connect(timeout=8.0)
+                                   listener=self._on_client_event,
+                                   watchdog_s=WIFI_WATCHDOG_S if wifi else 5.0)
+            info = client.connect(timeout=10.0 if wifi else 8.0)
         except MachineError:
             self.conn_status = "disconnected"
+            self.host = self.protocol = None
             raise
         except Exception as exc:  # noqa: BLE001
             self.conn_status, self.conn_error = "error", str(exc)
+            self.host = self.protocol = None
             self.log("error", f"Verbindung fehlgeschlagen: {exc}")
             raise MachineError(f"Verbindung fehlgeschlagen: {exc}", "connect_failed", 502) from exc
         with self._lock:
@@ -123,10 +151,32 @@ class Machine:
             self.pen_known = False
             self.sim_opts = dict(sim or {})
         self._emit({"type": "trace", "data": {"clear": True}})
-        self.log("info", f"Verbunden über {transport} ({self.port}).")
+        label = f"{transport}/{self.protocol}" if transport == "wifi" else transport
+        self.log("info", f"Verbunden über {label} ({self.port}).")
         self._check_axes()
         self._try_restore_reference()
         return self.state()
+
+    def _wifi_link(self, host: str | None, protocol: str | None, port: Any):
+        """Link to a FluidNC board over WiFi; sets ``self.port`` to ``host:port`` for the state."""
+        from .fluidnc.link import LinkError
+        from .fluidnc.wifi import default_port, make_board_link, normalize_protocol
+        w = self.cfg.connection.wifi
+        host = (host or w.host or "").strip()
+        if not host:
+            raise MachineError("Kein Host fuer die WLAN-Verbindung angegeben.", "no_host", 400)
+        try:
+            proto = normalize_protocol(protocol or w.protocol)
+            if port in (None, "", 0):
+                p = w.effective_port if proto == w.protocol else default_port(proto)
+            else:
+                p = int(port)
+            link = make_board_link(proto, host, p)
+        except (LinkError, ValueError) as exc:
+            raise MachineError(f"WLAN-Verbindung nicht moeglich: {exc}", "bad_wifi", 400) from exc
+        self.host, self.protocol = host, proto
+        self.port = f"{host}:{p}"
+        return link
 
     def _sim_kwargs(self, sim: dict) -> dict:
         kw: dict[str, Any] = {}
@@ -158,6 +208,7 @@ class Machine:
                 log.exception("close failed")
         with self._lock:
             self.conn_status, self.transport, self.port = "disconnected", None, None
+            self.host = self.protocol = None
             self.mapping, self.reference = None, None
         self._emit({"type": "trace", "data": {"clear": True}})
         self.log("info", "Getrennt.")
@@ -283,7 +334,7 @@ class Machine:
         ref = self.reference
         return {
             "connection": {"status": self.conn_status, "transport": self.transport,
-                           "port": self.port, "firmware": self.firmware_name, "error": self.conn_error},
+                           "port": self.port, "host": self.host, "protocol": self.protocol, "firmware": self.firmware_name, "error": self.conn_error},
             "machine": {"state": ms, "alarm": alarm,
                         "busy": bool(self.jobs and self.jobs.running) or self._cmd_lock.locked()},
             "position": {"firmware": list(fw) if fw else None,
@@ -338,21 +389,29 @@ class Machine:
         self.log("info", f"Referenz gesetzt: Stift bei ({x:.1f}, {y:.1f}) mm, Firmware ({fw[0]:.3f}, {fw[1]:.3f}).")
         return self.state()
 
+    def _reference_file(self) -> Path:
+        """Real boards (serial and WiFi, same hardware) share one reference file; a loopback
+        host means the fake board of ``wbot sim-server`` and must never overwrite it."""
+        if self.transport == "wifi" and (self.host or "").lower() in LOOPBACK_HOSTS:
+            return FAKE_REFERENCE_FILE
+        return REFERENCE_FILE
+
     def _save_reference(self) -> None:
         ph, fw = self.phys_xy(), self.fw_xy()
-        if ph is None or fw is None or self.transport != "serial":
+        if ph is None or fw is None or self.transport in (None, "sim"):
             return
         try:
-            STATE_DIR.mkdir(parents=True, exist_ok=True)
-            REFERENCE_FILE.write_text(json.dumps({"physical": ph, "firmware": fw, "t": time.time()}))
+            f = self._reference_file()
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(json.dumps({"physical": ph, "firmware": fw, "t": time.time()}))
         except OSError:
             pass
 
     def _try_restore_reference(self) -> None:
-        if self.transport != "serial" or not REFERENCE_FILE.exists():
+        if self.transport in (None, "sim") or not self._reference_file().exists():
             return
         try:
-            saved = json.loads(REFERENCE_FILE.read_text())
+            saved = json.loads(self._reference_file().read_text())
             fw = self.fw_xy()
             if fw and np.hypot(fw[0] - saved["firmware"][0], fw[1] - saved["firmware"][1]) <= FW_MATCH_MM:
                 self.set_reference(*saved["physical"])
@@ -417,7 +476,7 @@ class Machine:
                 f"({xmin:.0f}..{xmax:.0f} x {ymin:.0f}..{ymax:.0f} mm).", "out_of_bounds", 422)
 
     def goto(self, x: float, y: float, feed: float | None = None, pen: str | None = "up") -> dict:
-        with self._cmd_lock:
+        with self._cmd():
             self._ready_for_motion()
             self._need_reference()
             self._check_target(x, y)
@@ -431,7 +490,7 @@ class Machine:
         return {"ok": True}
 
     def jog(self, dx: float, dy: float, feed: float | None = None, pen: str | None = None) -> dict:
-        with self._cmd_lock:
+        with self._cmd():
             self._ready_for_motion()
             if abs(dx) > 500 or abs(dy) > 500:
                 raise MachineError("Jog-Schritt zu groß (max. 500 mm).", "bad_step", 400)
@@ -491,7 +550,7 @@ class Machine:
             if state not in ("up", "down"):
                 raise MachineError("state muss 'up' oder 'down' sein.", "bad_request", 400)
             angle = pen.up_deg if state == "up" else pen.down_deg
-        with self._cmd_lock:
+        with self._cmd():
             self._ready_for_motion()
             self._servo_move_locked("pen", float(angle))
         return self.state()
@@ -502,7 +561,7 @@ class Machine:
             if slot is None or not 1 <= slot <= len(slots):
                 raise MachineError(f"slot muss 1..{len(slots)} sein.", "bad_request", 400)
             angle = slots[slot - 1]
-        with self._cmd_lock:
+        with self._cmd():
             self._ready_for_motion()
             self._servo_move_locked("revolver", float(angle))
         return self.state()
@@ -510,7 +569,7 @@ class Machine:
     def set_servo_raw(self, servo: str, angle: float) -> dict:
         if servo not in ("pen", "revolver"):
             raise MachineError("servo muss 'pen' oder 'revolver' sein.", "bad_request", 400)
-        with self._cmd_lock:
+        with self._cmd():
             self._ready_for_motion()
             self._servo_move_locked(servo, float(angle))
         return self.state()
@@ -569,7 +628,7 @@ class Machine:
         up = line.upper()
         if line.startswith("$") and not up.startswith(("$J=", "$X", "$H")):
             return self.client.query(line)        # $I, $G, $CD ... read-only queries / settings
-        with self._cmd_lock:
+        with self._cmd():
             self._ready_for_motion()
             problems = validate_gcode([line], self.cfg, self.mapping,
                                       z_axis=self.axis(self.cfg.servos.pen.axis),

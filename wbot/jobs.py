@@ -95,7 +95,7 @@ class JobManager:
     def start(self, body: dict) -> dict:
         from .machine import MachineError
         m = self.m
-        with m._cmd_lock:
+        with m._cmd():
             m._ready_for_motion()
             mp = m._need_reference()
             ms, _ = m.machine_state()
@@ -170,6 +170,8 @@ class JobManager:
 
     def _finish_cancel(self) -> None:
         m, job = self.m, self.job
+        if job["state"] == "error":                  # link_lost() already reported the real cause
+            return
         job["state"], job["message"] = "cancelled", "Abgebrochen"
         m.log("warn", "Job abgebrochen - Stift wird gehoben.")
         try:

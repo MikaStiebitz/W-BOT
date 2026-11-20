@@ -64,6 +64,7 @@ export const store = createStore({
   simOpts: lsGet('wbot-simopts', { speed: 1, start: [0, 0], perturb: {} }),
   transport: lsGet('wbot-transport', null),
   port: lsGet('wbot-port', null),
+  wifi: lsGet('wbot-wifi', { host: 'fluidnc.local', protocol: 'telnet' }),   // nur Host + Protokoll, es gibt kein Passwort
 });
 
 export function persist(key, storeKey) {

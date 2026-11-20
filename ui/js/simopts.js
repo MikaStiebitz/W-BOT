@@ -22,6 +22,13 @@ export function connectBody() {
     if (o.start && o.start.length === 2) sim.physical_start = o.start;
     return { transport: 'sim', sim };
   }
+  if (t === 'wifi') {
+    const w = store.get('wifi') || {};
+    const m = /^([^:]+):(\d{1,5})$/.exec((w.host || '').trim());          // "host:port" erlaubt (z. B. Fake-Board 127.0.0.1:2323)
+    const body = { transport: 'wifi', host: m ? m[1] : (w.host || '').trim(), protocol: w.protocol === 'websocket' ? 'websocket' : 'telnet' };
+    if (m) body.port = Number(m[2]);
+    return body;
+  }
   const cfg = store.get('config')?.connection?.serial;
   return { transport: 'serial', port: store.get('port') || cfg?.port || null, baudrate: cfg?.baudrate || 115200 };
 }

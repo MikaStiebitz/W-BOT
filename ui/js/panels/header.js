@@ -26,7 +26,8 @@ export function mountHeader(root) {
   /* ----- Zeile 1: Marke, Verbindung, Theme ----- */
   const transportSeg = segmented({
     label: 'Verbindungsart', value: 'sim',
-    options: [{ value: 'sim', label: 'Simulator' }, { value: 'serial', label: 'Seriell' }],
+    options: [{ value: 'sim', label: 'Simulator' }, { value: 'serial', label: 'Seriell' },
+      { value: 'wifi', label: 'WLAN', title: 'Board über WLAN (Telnet/WebSocket) – ohne Kabel' }],
     onChange: (v) => store.set({ transport: v }),
   });
   const SPEEDS = [1, 5, 20, 60];
@@ -37,6 +38,16 @@ export function mountHeader(root) {
   const portSel = h('select', { 'aria-label': 'Serieller Port', onChange: (e) => store.set({ port: e.target.value || null }) });
   const portRefresh = h('button', { class: 'btn icon-only', type: 'button', title: 'Portliste aktualisieren', 'aria-label': 'Portliste aktualisieren',
     onClick: () => run(portRefresh, async () => store.set({ ports: await api.ports() })) }, icon('refresh'));
+  const wifiHost = h('input', { type: 'text', class: 'conn-host', 'aria-label': 'Host oder IP des Boards', placeholder: 'fluidnc.local',
+    autocomplete: 'off', spellcheck: 'false', maxlength: '120', value: store.get('wifi')?.host ?? 'fluidnc.local',
+    title: 'Hostname oder IP-Adresse des Boards, optional mit :Port (kein Passwort nötig – FluidNC-Telnet/WebSocket haben keine Anmeldung)' });
+  const wifiProto = h('select', { 'aria-label': 'WLAN-Protokoll', title: 'Telnet (Port 23) oder WebSocket (Port 81)' },
+    h('option', { value: 'telnet' }, 'Telnet'), h('option', { value: 'websocket' }, 'WebSocket'));
+  wifiProto.value = store.get('wifi')?.protocol === 'websocket' ? 'websocket' : 'telnet';
+  const saveWifi = () => { const w = { host: wifiHost.value.trim(), protocol: wifiProto.value }; store.set({ wifi: w }); lsSet('wbot-wifi', w); };
+  wifiHost.addEventListener('input', saveWifi);
+  wifiProto.addEventListener('change', saveWifi);
+  wifiHost.addEventListener('keydown', (e) => { if (e.key === 'Enter') connBtn.click(); e.stopPropagation(); });
   const connBtn = h('button', { class: 'btn primary', type: 'button', style: { minWidth: '130px' } });
   const connInfo = h('span', { class: 'chip conn-info' });
 
@@ -62,7 +73,7 @@ export function mountHeader(root) {
 
   const r1 = h('div', { class: 'top-r1' },
     h('div', { class: 'brand' }, logo(), h('span', null, 'W-BOT'), h('small', null, 'Wandplotter')),
-    h('div', { class: 'conn' }, transportSeg.el, portSel, portRefresh, speedWrap, connBtn, connInfo),
+    h('div', { class: 'conn' }, transportSeg.el, portSel, portRefresh, wifiHost, wifiProto, speedWrap, connBtn, connInfo),
     h('span', { class: 'top-sp' }),
     themeBtn);
 
@@ -112,6 +123,8 @@ export function mountHeader(root) {
     }
     portSel.hidden = portRefresh.hidden = transport !== 'serial';
     speedWrap.hidden = transport !== 'sim';
+    wifiHost.hidden = wifiProto.hidden = transport !== 'wifi';
+    wifiHost.disabled = wifiProto.disabled = connected || connecting;
     speedSeg.set(store.get('simOpts')?.speed ?? 1);
     speedSeg.buttons.forEach((b) => { b.disabled = connected || connecting; });
     portSel.disabled = connected || connecting;
@@ -119,9 +132,11 @@ export function mountHeader(root) {
 
     connBtn.textContent = connected ? 'Trennen' : (connecting ? 'Verbinde …' : 'Verbinden');
     connBtn.classList.toggle('primary', !connected);
-    gate(connBtn, !connected && transport === 'serial' && !portSel.value ? 'Erst einen Port wählen.' : (connecting ? 'Verbindung wird aufgebaut …' : ''));
+    gate(connBtn, !connected && transport === 'serial' && !portSel.value ? 'Erst einen Port wählen.'
+      : !connected && transport === 'wifi' && !wifiHost.value.trim() ? 'Erst Host oder IP des Boards eintragen.'
+      : (connecting ? 'Verbindung wird aufgebaut …' : ''));
     connInfo.hidden = !connected;
-    connInfo.textContent = connected ? `${conn.transport === 'sim' ? 'Simulator' : conn.port || 'seriell'}${conn.firmware ? ' · ' + conn.firmware : ''}` : '';
+    connInfo.textContent = connected ? `${conn.transport === 'sim' ? 'Simulator' : conn.transport === 'wifi' ? 'WLAN · ' + (conn.host || conn.port || '') : conn.port || 'seriell'}${conn.firmware ? ' · ' + conn.firmware : ''}` : '';
     connInfo.className = 'chip conn-info ' + (connected ? 'ok' : '');
 
     const ms = s?.machine?.state ?? 'disconnected';
@@ -173,6 +188,6 @@ export function mountHeader(root) {
     }
   }
 
-  store.on(['state', 'config', 'ws', 'ports', 'transport', 'port', 'job', 'simOpts'], update, { immediate: true });
+  store.on(['state', 'config', 'ws', 'ports', 'transport', 'port', 'job', 'simOpts', 'wifi'], update, { immediate: true });
   window.addEventListener('themechange', paintTheme);
 }

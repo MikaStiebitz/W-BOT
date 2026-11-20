@@ -4,6 +4,7 @@
      GET  /api/state                      -> State                        (Start, nach WS-Reconnect)
      GET  /api/ports                      -> [{device, description}]      (Port-Auswahl)
      POST /api/connect {transport, port?, baudrate?, sim?:{speed, physical_start, perturb}} -> State
+                                          (transport 'wifi': {host, protocol:'telnet'|'websocket', port?} statt port/baudrate)
      POST /api/disconnect                 -> State
      POST /api/reference {x, y}           -> State   (422 reference_unreachable: deutscher Text wird angezeigt)
      POST /api/jog {dx, dy, feed?}        -> {ok}

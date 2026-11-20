@@ -151,7 +151,7 @@ export function mountPatterns(root) {
   speedSl.input.style.cssText = 'flex:1 1 120px;width:auto;min-width:100px';
 
   async function start(dry) {
-    if (!dry && store.get('state')?.connection?.transport === 'serial') {
+    if (!dry && ['serial', 'wifi'].includes(store.get('state')?.connection?.transport)) {
       const ok = await confirmDialog({ title: 'Zeichnen starten?', text: 'Die echte Maschine fährt los und zeichnet mit dem Stift. Gondel und Brett frei? Mit Not-Halt (Leertaste) lässt sich jederzeit stoppen.', ok: 'Zeichnen starten' });
       if (!ok) return;
     }

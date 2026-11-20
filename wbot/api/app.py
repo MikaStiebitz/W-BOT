@@ -32,9 +32,11 @@ class _Body(BaseModel):
 
 class ConnectBody(_Body):
     transport: str | None = None
-    port: str | None = None
+    port: str | int | None = None          # COM port (serial) or TCP port (wifi)
     baudrate: int | None = None
     sim: dict | None = None
+    host: str | None = None                # wifi: board host / IP
+    protocol: str | None = None            # wifi: "telnet" | "websocket"
 
 
 class XYBody(_Body):
@@ -156,7 +158,7 @@ def create_app(machine: Machine | None = None, *, serve_ui: bool = True) -> Fast
 
     @app.post("/api/connect")
     async def connect(b: ConnectBody):
-        return await run(m.connect, b.transport, b.port, b.baudrate, b.sim)
+        return await run(m.connect, b.transport, b.port, b.baudrate, b.sim, b.host, b.protocol)
 
     @app.post("/api/disconnect")
     async def disconnect():
@@ -284,6 +286,9 @@ def create_app(machine: Machine | None = None, *, serve_ui: bool = True) -> Fast
             pass
         finally:
             hub.clients.discard(q)
+
+    from ..mcp_mount import attach_mcp       # AI control at /mcp (lazy: the mcp package loads on first use)
+    attach_mcp(app, m)
 
     if serve_ui and UI_DIR.exists():
         @app.middleware("http")
