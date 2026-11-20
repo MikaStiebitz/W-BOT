@@ -24,6 +24,7 @@ from .simcam import SimCamera
 from .service_tools import ToolsMixin
 from .sources import DeviceSource, SimSource, Source, StillSource, UrlSource
 from .tracking import TrackingMixin
+from .guard import GuardMixin
 
 if TYPE_CHECKING:
     from ..machine import Machine
@@ -45,7 +46,9 @@ DEFAULTS: dict[str, Any] = {
     "view": {"px_per_mm": 1.0, "margin_mm": 30.0},
     "line_mm": 2.0,              # marker line width (cross detection)
     "latency_ms": 150.0,
-    "anchor_z_mm": 41.0,         # pulley centres in front of the board (motors clamped to the frame)
+    "anchor_z_mm": 41.0,
+    "watch": {"enabled": True},  # follow the board mapping when the camera was moved
+    "people": {"enabled": True, "guard": "warn", "filter": False, "resume": True},         # pulley centres in front of the board (motors clamped to the frame)
 }
 
 
@@ -56,7 +59,7 @@ def _merge(a: dict, b: dict) -> dict:
     return out
 
 
-class CameraService(ToolsMixin, TrackingMixin):
+class CameraService(ToolsMixin, TrackingMixin, GuardMixin):
     def __init__(self, machine: "Machine", *, persist: bool = False, path: Path | None = None):
         self.m, self.persist, self.path = machine, persist, Path(path or CAMERA_FILE)
         self._lock = threading.RLock()
@@ -73,6 +76,7 @@ class CameraService(ToolsMixin, TrackingMixin):
         self._track_thread: threading.Thread | None = None
         self._jpeg_cache: dict[tuple, bytes] = {}
         self._rebuild_geometry()
+        self._init_guard()
         if self.settings["source"]["kind"] != "none":
             try:
                 self._open_source()
@@ -250,10 +254,14 @@ class CameraService(ToolsMixin, TrackingMixin):
                                    f"{g.image_size[0]}x{g.image_size[1]}): bitte neu einmessen.", "camera_uncalibrated", 409)
         return g
 
-    def set_correspondences(self, image_points, board_points, method: str = "corners", image_size=None) -> dict:
+    def set_correspondences(self, image_points, board_points, method: str = "corners", image_size=None,
+                            image: np.ndarray | None = None) -> dict:
+        if image is None and self.source is not None and self.source.latest() is not None:
+            image, _, _ = self.frame()
         if image_size is None:
-            img, _, _ = self.frame()
-            image_size = (img.shape[1], img.shape[0])
+            if image is None:
+                image, _, _ = self.frame()
+            image_size = (image.shape[1], image.shape[0])
         with self._lock:
             lens = self.settings.get("lens")
             K = dist = None
@@ -269,6 +277,8 @@ class CameraService(ToolsMixin, TrackingMixin):
             self._save()
             self.geom, self.geom_error = g, None
             self._jpeg_cache.clear()
+            if image is not None and (image.shape[1], image.shape[0]) == tuple(image_size):
+                self._set_reference(image)          # for noticing later camera movement
         cov = g.coverage((0.0, 0.0, self.m.cfg.board.width_mm, self.m.cfg.board.height_mm))
         warnings = []
         if g.rms_mm > 3.0:
@@ -318,20 +328,25 @@ class CameraService(ToolsMixin, TrackingMixin):
         if len(used) < 2:
             raise MachineError(f"Nur {len(used)} Tafel-Marker erkannt (nötig: mindestens 2, besser 4). "
                                f"Fehlend: {', '.join(map(str, missing)) or '-'}.", "not_found", 422)
-        out = self.set_correspondences(img_pts, brd_pts, "markers", (img.shape[1], img.shape[0]))
+        out = self.set_correspondences(img_pts, brd_pts, "markers", (img.shape[1], img.shape[0]), image=img)
         out["markers"], out["missing"] = used, missing
         if missing:
             out["warnings"].append(f"Marker {', '.join(map(str, missing))} nicht gefunden - mit allen vier ist es genauer.")
         return out
 
     # ------------------------------------------------------------------ images
-    def jpeg(self, view: str = "raw", width: int | None = None, quality: int = 80, overlay: bool = False) -> tuple[bytes, dict]:
+    def jpeg(self, view: str = "raw", width: int | None = None, quality: int = 80, overlay: bool = False,
+             hide_people: bool | None = None) -> tuple[bytes, dict]:
         img, t, seq = self.frame()
-        key = (seq, view, width, quality, overlay)
+        if hide_people is None:
+            hide_people = bool(self.settings["people"]["filter"])
+        key = (seq, view, width, quality, overlay, hide_people)
         meta = {"seq": seq, "t": t}
         hit = self._jpeg_cache.get(key)
         if hit is not None:
             return hit, meta
+        if hide_people and self.presence.present:
+            img = self.presence.filtered(img)       # "see-through" person: remembered background instead
         if view == "board":
             g = self.geometry()
             img = g.rectify(img, self.view_rect(), float(self.settings["view"]["px_per_mm"]))
@@ -359,5 +374,6 @@ class CameraService(ToolsMixin, TrackingMixin):
         out = {"settings": copy.deepcopy(self.settings), "source": src.info() if src else None,
                "calibrated": g is not None, "geometry": g.to_json() if g else None, "geometry_error": self.geom_error,
                "view_rect": list(rect), "lens_views": len(self.lens_views), "track": self.track,
+               "watch": self.watch_state, "presence": self.presence.state, "queued": self._queued is not None,
                "coverage": g.coverage((0.0, 0.0, self.m.cfg.board.width_mm, self.m.cfg.board.height_mm)) if g else []}
         return out

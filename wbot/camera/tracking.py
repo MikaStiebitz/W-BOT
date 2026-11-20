@@ -24,13 +24,28 @@ class TrackingMixin:
 
     def _track_loop(self, stop: threading.Event) -> None:
         seq = 0
+        last_seen_seq, tick = 0, 0
         while not stop.wait(0.2):
+            tick += 1
             try:
                 seq = self._track_once(seq)
             except MachineError:
                 pass
             except Exception:  # noqa: BLE001
                 log.exception("camera tracking failed")
+            src = self.source
+            f = src.latest() if src is not None else None
+            if f is None or f.seq == last_seen_seq or tick % 2:
+                continue
+            last_seen_seq = f.seq
+            img = self._orient(f.image)
+            for step in (self._presence_once, self._watch_once):     # people first: watch skips while someone stands there
+                try:
+                    step(img)
+                except MachineError:
+                    pass
+                except Exception:  # noqa: BLE001
+                    log.exception("camera %s failed", step.__name__)
 
     def _track_once(self, seq: int) -> int:
         g, src = self.geom, self.source

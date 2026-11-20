@@ -235,3 +235,90 @@ def test_board_found_by_its_frame(simcam):
     assert np.max(np.linalg.norm(corners - true, axis=1)) < 45, (corners, true)
     # a picture without a whole board gives no suggestion instead of a wrong one
     assert find_board(np.full((1080, 1920, 3), 200, np.uint8)) is None
+
+
+def _guard_rig(cam_cfg=None):
+    from wbot.camera.service import CameraService
+    m = Machine(load_config())
+    svc = CameraService(m)
+    svc.settings["markers"]["board"] = [{**mm, "size_mm": 60.0} for mm in MARKERS]
+    cam = SimCamera(cam_cfg or load_config(), seed=11)
+    cam.set_markers([{**mm, "size_mm": 60.0} for mm in MARKERS], None)
+    return m, svc, cam
+
+
+def test_person_detected_with_skeleton_and_filtered_out():
+    m, svc, cam = _guard_rig()
+    try:
+        empty = [cam.render((), None) for _ in range(18)]
+        for im in empty:
+            st = svc.presence.update(im)
+        assert not st["present"]
+        cam.person = (700.0, 400.0)
+        for _ in range(4):
+            st = svc.presence.update(cam.render((), None))
+        assert st["present"] and len(st["outline"]) >= 4 and len(st["skeleton"]) > 20
+        img = cam.render((), None)
+        x0, y0, x1, y1 = st["bbox"]
+        diff_raw = np.abs(img[y0:y1, x0:x1].astype(float) - empty[0][y0:y1, x0:x1]).mean()
+        diff_flt = np.abs(svc.presence.filtered(img)[y0:y1, x0:x1].astype(float) - empty[0][y0:y1, x0:x1]).mean()
+        assert diff_flt < 0.35 * diff_raw, (diff_raw, diff_flt)
+    finally:
+        svc.shutdown()
+        m.shutdown()
+
+
+def test_guard_blocks_job_and_starts_queued_job_when_free():
+    m, svc, cam = _guard_rig()
+    try:
+        m.connect("sim", None, None, {"speed": 200})
+        m.set_reference(0, 0)
+        m.camera = svc
+        svc.settings["people"]["guard"] = "protect"
+        svc.use_image(cam.render((), None))
+        for _ in range(18):
+            svc.presence.update(cam.render((), None))
+        cam.person = (700.0, 400.0)
+        for _ in range(4):
+            svc.presence.update(cam.render((), None))
+        assert svc.person_present()
+        body = {"pattern": {"id": "square-frame", "params": {}}, "dry_run": True}
+        from wbot.errors import MachineError
+        with pytest.raises(MachineError) as ei:
+            m.start_job(body)
+        assert ei.value.code == "person_present"
+        svc.queue_job(body)
+        cam.person = None
+        for _ in range(8):
+            svc._presence_once(cam.render((), None))
+            svc.presence.last_seen -= 10            # pretend 10 s passed
+        assert m.jobs and m.jobs.job and m.jobs.job["state"] in ("planning", "running", "done")
+        m.cancel()
+    finally:
+        svc.shutdown()
+        m.shutdown()
+
+
+def test_camera_moved_is_followed():
+    m, svc, cam = _guard_rig()
+    try:
+        img_a = cam.render((), None)
+        svc.use_image(img_a)
+        svc.calibrate_from_markers()
+        assert svc.watch.has_reference
+        moved = SimCamera(load_config(), seed=12, center=(1010.0, 300.0, 2230.0), look_at=(780.0, 500.0, 0.0), roll_deg=3.5)
+        moved.set_markers([{**mm, "size_mm": 60.0} for mm in MARKERS], None)
+        img_b = moved.render((), None)
+        svc._watch_t = 0.0
+        svc._watch_once(img_b)
+        assert svc.watch_state["state"] == "followed", svc.watch_state
+        corners = [(0, 0), (1500, 0), (1500, 1000), (0, 1000), (750, 500)]
+        err = np.linalg.norm(svc.geom.to_image(corners) - moved.project(corners), axis=1)
+        assert err.max() < 4.0, err
+        # unchanged picture: nothing to do
+        svc._watch_t = 0.0
+        svc._watch_once(img_b)
+        assert svc.watch_state["state"] == "ok"
+    finally:
+        svc.shutdown()
+        m.shutdown()

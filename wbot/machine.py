@@ -484,6 +484,8 @@ class Machine(ReferenceMixin, MotionMixin, SimMixin):
         return self._jobs().preview(body)
 
     def start_job(self, body: dict) -> dict:
+        if self.camera is not None:
+            self.camera.check_clear(body)          # nobody standing at the board (if the camera guard is on)
         return self._jobs().start(body)
 
     def job_info(self) -> dict | None:

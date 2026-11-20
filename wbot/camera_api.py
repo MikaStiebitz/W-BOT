@@ -3,13 +3,14 @@
     GET    /api/camera                      -> info (settings, source, geometry, coverage, track)
     PUT    /api/camera {patch}              -> info   (source, rotate, mirror, markers, tracking, view, line_mm, latency_ms)
     GET    /api/camera/devices              -> [{index, size, backend, thumb (data URL)}]   (slow: probes devices)
-    GET    /api/camera/frame.jpg?view=raw|board&w=&q=&overlay=0|1   -> image/jpeg (X-Frame-Seq, X-Frame-T)
+    GET    /api/camera/frame.jpg?view=raw|board&w=&q=&overlay=0|1&hide=0|1 -> image/jpeg (hide: person filtered out)
     GET    /api/camera/suggest-board        -> {image_points, board_points, image_size}  (not applied)
     POST   /api/camera/calibrate {image_points, board_points, method?} -> {rms_px, rms_mm, warnings, coverage}
     POST   /api/camera/calibrate/markers    -> same + {markers, missing}
     DELETE /api/camera/calibrate            -> info
     GET    /api/camera/motors/suggest       -> {image_points, board_points}  (motor bodies, not applied)
     POST   /api/camera/anchors {left:[u,v], right:[u,v], z_mm?, apply?} -> measured anchors vs config (+ config)
+    POST   /api/camera/queue-job {job body}  -> {queued}  (starts once nobody stands at the board) ; DELETE cancels
     POST   /api/camera/lens/capture {cols, rows} | /lens/compute {square_mm} ; DELETE /api/camera/lens
     POST   /api/camera/track/learn-offset   -> {offset_mm} ;  POST /api/camera/track/latency -> {latency_ms}
     POST   /api/camera/measure {targets, arm_mm, frames?} -> {points:[{target, measured|null, status, ...}], ...}
@@ -101,8 +102,8 @@ def register_camera_routes(app: FastAPI, m, svc: CameraService) -> None:
                  "thumb": "data:image/jpeg;base64," + base64.b64encode(d["thumb"]).decode()} for d in devs]
 
     @app.get("/api/camera/frame.jpg")
-    async def cam_frame(view: str = "raw", w: int | None = None, q: int = 75, overlay: int = 0):
-        data, meta = await run(svc.jpeg, view, w, q, bool(overlay))
+    async def cam_frame(view: str = "raw", w: int | None = None, q: int = 75, overlay: int = 0, hide: int | None = None):
+        data, meta = await run(svc.jpeg, view, w, q, bool(overlay), None if hide is None else bool(hide))
         return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store", "X-Frame-Seq": str(meta["seq"]),
                                                                   "X-Frame-T": f"{meta['t']:.3f}"})
 
@@ -178,6 +179,14 @@ def register_camera_routes(app: FastAPI, m, svc: CameraService) -> None:
     @app.post("/api/camera/autocal/cancel")
     async def cam_autocal_cancel():
         return await run(auto.cancel)
+
+    @app.post("/api/camera/queue-job")
+    async def cam_queue(body: dict[str, Any]):
+        return await run(svc.queue_job, body)
+
+    @app.delete("/api/camera/queue-job")
+    async def cam_unqueue():
+        return await run(svc.cancel_queue)
 
     @app.get("/api/camera/markers.svg")
     async def cam_markers():
