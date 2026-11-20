@@ -26,11 +26,14 @@ from pydantic import BaseModel, Field
 
 from ..ams import Ams, AmsError
 from ..calib.wizard import CalibrationWizard
+from ..calib.servo_timing import ContinuousServoCalibrator
 from ..config import MachineConfig, load_config, save_calibration
 from ..core.gcode import GCodeWriter
 from ..core.geometry import Polyline
 from ..core.safearea import SafeArea, SafeAreaViolation
 from ..core.toolpath import Stroke, Toolpath
+from ..driver.fluidnc import FluidNCError
+from ..driver.transport import ConnectionLost
 from ..driver.machine import Machine, MachineEvent, MachineState
 from ..driver.simulator import FluidNCSimulator
 from ..driver.transport import SimulatorTransport, make_transport
@@ -112,6 +115,49 @@ class MeasurementRequest(BaseModel):
     y: float
 
 
+class ServoTimingBurstRequest(BaseModel):
+    """Run one timed burst so its rotation can be observed."""
+    direction: int = Field(ge=-1, le=1)
+    duration_s: float = Field(gt=0.0, le=5.0)
+    pulse_offset_us: float | None = Field(default=None, ge=10.0, le=500.0)
+
+
+class ServoTimingRecordRequest(BaseModel):
+    """Report how far that burst actually turned the horn."""
+    direction: int = Field(ge=-1, le=1)
+    duration_s: float = Field(gt=0.0, le=5.0)
+    measured_deg: float = Field(gt=0.0, le=3600.0)
+
+
+class ServoTimingPenTestRequest(BaseModel):
+    """Lift the pen and set it back down again, as timed bursts."""
+    lift_deg: float = Field(default=20.0, gt=0.0, le=180.0)
+
+
+class PenBurstsRequest(BaseModel):
+    """The two hand-tuned bursts that move the pen.
+
+    A pen has two positions, so two known-good bursts are the whole
+    requirement -- no model, and verifiable by watching the horn.
+    """
+    down_offset_us: float = Field(ge=-500.0, le=500.0)
+    down_duration_s: float = Field(gt=0.0, le=5.0)
+    up_offset_us: float = Field(ge=-500.0, le=500.0)
+    up_duration_s: float = Field(gt=0.0, le=5.0)
+    save: bool = False
+
+
+class PenBurstTryRequest(BaseModel):
+    offset_us: float = Field(ge=-500.0, le=500.0)
+    duration_s: float = Field(gt=0.0, le=5.0)
+
+
+class ServoTimingSettingsRequest(BaseModel):
+    pulse_offset_us: float | None = Field(default=None, ge=10.0, le=500.0)
+    budget_deg: float | None = Field(default=None, gt=0.0, le=360.0)
+    reference_overdrive_deg: float | None = Field(default=None, ge=0.0, le=90.0)
+
+
 class ServoRequest(BaseModel):
     pen_up: float | None = None
     pen_down: float | None = None
@@ -138,6 +184,24 @@ class CornerRecordRequest(BaseModel):
 # ==========================================================================
 # application state
 # ==========================================================================
+
+def _detail(exc: BaseException) -> str:
+    """A message that always says something.
+
+    ``asyncio.TimeoutError`` and friends stringify to the empty string, so
+    ``HTTPException(409, _detail(exc))`` produced a bare ``{"detail": ""}`` -- an
+    error report with no information in it, which is its own bug. Fall back to
+    the exception type when there is no message.
+    """
+    text = str(exc).strip()
+    if text:
+        return text
+    name = type(exc).__name__
+    if isinstance(exc, TimeoutError):
+        return (f"{name}: the controller did not answer in time. It may still "
+                f"be rebooting after a reset, or the link may be down.")
+    return f"{name} (no further detail)"
+
 
 class AppState:
     """Everything the endpoints share."""
@@ -170,6 +234,7 @@ class AppState:
         self.live: LiveSession | None = None
         self.sketch: SketchSession | None = None
         self.wizard = CalibrationWizard(cfg, self.safe_area)
+        self.servo_timing = ContinuousServoCalibrator(cfg)
         # Corner calibration jogs to the physical board corners, which sit
         # inside the margin the normal safe area excludes.
         self.corner_safe_area = SafeArea(cfg.replace(
@@ -234,15 +299,48 @@ def create_app(cfg: MachineConfig | None = None,
     # lifecycle
     # ------------------------------------------------------------------
 
+    async def _reconnect_loop() -> None:
+        """Keep trying to reach the controller until it answers.
+
+        Giving up after one attempt at startup meant the operator had to
+        restart the server for anything that interrupted the link -- a USB
+        replug, a power cycle, a CH340 that wedged and needed re-enumerating.
+        None of those are the software's business to be broken by.
+        """
+        delay = 2.0
+        while True:
+            await asyncio.sleep(delay)
+            if state.machine.driver.connected:
+                delay = 2.0
+                continue
+            try:
+                await state.machine.connect()
+                log.info("reconnected to the controller")
+                state.hub.broadcast("reconnected", state.machine.snapshot())
+                delay = 2.0
+            except Exception as exc:
+                # Quietly back off: an unplugged cable should not fill the log
+                # with one line every two seconds.
+                log.debug("reconnect attempt failed: %s", exc)
+                delay = min(delay * 1.5, 15.0)
+
     @app.on_event("startup")
     async def _startup() -> None:
         try:
             await state.machine.connect()
         except Exception as exc:
-            log.error("could not connect at startup: %s", exc)
+            log.error("could not connect at startup: %s -- will keep trying",
+                      exc)
+        state.reconnect_task = asyncio.create_task(
+            _reconnect_loop(), name="reconnect")
 
     @app.on_event("shutdown")
     async def _shutdown() -> None:
+        task = getattr(state, "reconnect_task", None)
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
         await state.shutdown()
 
     # ------------------------------------------------------------------
@@ -315,7 +413,7 @@ def create_app(cfg: MachineConfig | None = None,
         try:
             await m.clear_alarm()
         except Exception as exc:
-            raise HTTPException(409, str(exc)) from exc
+            raise HTTPException(409, _detail(exc)) from exc
         return m.snapshot()
 
     @app.post("/api/home")
@@ -323,7 +421,7 @@ def create_app(cfg: MachineConfig | None = None,
         try:
             await m.home()
         except Exception as exc:
-            raise HTTPException(409, str(exc)) from exc
+            raise HTTPException(409, _detail(exc)) from exc
         return m.snapshot()
 
     @app.post("/api/pause")
@@ -331,7 +429,7 @@ def create_app(cfg: MachineConfig | None = None,
         try:
             await m.pause()
         except Exception as exc:
-            raise HTTPException(409, str(exc)) from exc
+            raise HTTPException(409, _detail(exc)) from exc
         return m.snapshot()
 
     @app.post("/api/resume")
@@ -339,7 +437,7 @@ def create_app(cfg: MachineConfig | None = None,
         try:
             await m.resume()
         except Exception as exc:
-            raise HTTPException(409, str(exc)) from exc
+            raise HTTPException(409, _detail(exc)) from exc
         return m.snapshot()
 
     @app.post("/api/cancel")
@@ -347,7 +445,7 @@ def create_app(cfg: MachineConfig | None = None,
         try:
             await m.cancel()
         except Exception as exc:
-            raise HTTPException(409, str(exc)) from exc
+            raise HTTPException(409, _detail(exc)) from exc
         return m.snapshot()
 
     @app.post("/api/resume-job")
@@ -355,7 +453,7 @@ def create_app(cfg: MachineConfig | None = None,
         try:
             await m.resume_cancelled_job()
         except Exception as exc:
-            raise HTTPException(409, str(exc)) from exc
+            raise HTTPException(409, _detail(exc)) from exc
         return m.snapshot()
 
     # ------------------------------------------------------------------
@@ -368,10 +466,44 @@ def create_app(cfg: MachineConfig | None = None,
         try:
             await m.move_to(request.x, request.y, draw=request.draw)
         except SafeAreaViolation as exc:
-            raise HTTPException(400, str(exc)) from exc
+            raise HTTPException(400, _detail(exc)) from exc
         except Exception as exc:
-            raise HTTPException(409, str(exc)) from exc
+            raise HTTPException(409, _detail(exc)) from exc
         return m.snapshot()
+
+    # ------------------------------------------------------------------
+    # error translation
+    #
+    # Domain refusals are answers, not crashes. Without these an entirely
+    # sensible "this pen servo is a continuous-rotation unit" reached the user
+    # as a bare HTTP 500 Internal Server Error, which says nothing and looks
+    # like the software fell over. Handling it centrally means a new endpoint
+    # cannot forget.
+    # ------------------------------------------------------------------
+
+    @app.exception_handler(SafeAreaViolation)
+    async def _on_safe_area(_request, exc: SafeAreaViolation):
+        return JSONResponse(status_code=400, content={"detail": _detail(exc)})
+
+    @app.exception_handler(ValueError)
+    async def _on_value_error(_request, exc: ValueError):
+        return JSONResponse(status_code=400, content={"detail": _detail(exc)})
+
+    @app.exception_handler(FluidNCError)
+    async def _on_machine_error(_request, exc: FluidNCError):
+        # 409: the machine is in a state that does not allow this right now.
+        return JSONResponse(status_code=409, content={"detail": _detail(exc)})
+
+    @app.exception_handler(ConnectionLost)
+    async def _on_connection_lost(_request, exc: ConnectionLost):
+        return JSONResponse(status_code=503, content={"detail": _detail(exc)})
+
+    @app.exception_handler(TimeoutError)
+    async def _on_timeout(_request, exc: TimeoutError):
+        # A controller that did not answer in time is an answer in itself.
+        # Left unhandled this surfaced as a bare HTTP 500, which tells the
+        # operator nothing and looks like the software fell over.
+        return JSONResponse(status_code=504, content={"detail": _detail(exc)})
 
     @app.post("/api/pen")
     async def pen(request: PenRequest,
@@ -379,7 +511,7 @@ def create_app(cfg: MachineConfig | None = None,
         try:
             await m.set_pen(request.down)
         except SafeAreaViolation as exc:
-            raise HTTPException(400, str(exc)) from exc
+            raise HTTPException(400, _detail(exc)) from exc
         return m.snapshot()
 
     @app.post("/api/color")
@@ -404,7 +536,7 @@ def create_app(cfg: MachineConfig | None = None,
             state.ams.set_slot(request.index, name=request.name,
                                hex=request.hex, enabled=request.enabled)
         except AmsError as exc:
-            raise HTTPException(400, str(exc)) from exc
+            raise HTTPException(400, _detail(exc)) from exc
         payload = {**state.ams.to_dict(), "active": state.machine.active_color}
         state.hub.broadcast("ams", payload)
         return payload
@@ -415,7 +547,7 @@ def create_app(cfg: MachineConfig | None = None,
         try:
             state.ams.require_enabled(request.index)
         except AmsError as exc:
-            raise HTTPException(400, str(exc)) from exc
+            raise HTTPException(400, _detail(exc)) from exc
         await m.set_color(request.index)
         payload = {**state.ams.to_dict(), "active": m.active_color}
         state.hub.broadcast("ams", payload)
@@ -515,9 +647,9 @@ def create_app(cfg: MachineConfig | None = None,
         try:
             await m.run_toolpath(state.last_toolpath, title="image")
         except SafeAreaViolation as exc:
-            raise HTTPException(400, str(exc)) from exc
+            raise HTTPException(400, _detail(exc)) from exc
         except Exception as exc:
-            raise HTTPException(409, str(exc)) from exc
+            raise HTTPException(409, _detail(exc)) from exc
         return m.snapshot()
 
     @app.get("/api/gcode")
@@ -545,7 +677,7 @@ def create_app(cfg: MachineConfig | None = None,
         try:
             await session.start()
         except Exception as exc:
-            raise HTTPException(409, str(exc)) from exc
+            raise HTTPException(409, _detail(exc)) from exc
         state.live = session
         return session.snapshot()
 
@@ -586,7 +718,7 @@ def create_app(cfg: MachineConfig | None = None,
         try:
             await session.start()
         except Exception as exc:
-            raise HTTPException(409, str(exc)) from exc
+            raise HTTPException(409, _detail(exc)) from exc
         state.sketch = session
         return session.snapshot()
 
@@ -647,14 +779,14 @@ def create_app(cfg: MachineConfig | None = None,
         try:
             return state.wizard.record_corner(request.index, x, y)
         except (ValueError, RuntimeError) as exc:
-            raise HTTPException(400, str(exc)) from exc
+            raise HTTPException(400, _detail(exc)) from exc
 
     @app.post("/api/calibration/corners/solve")
     async def corners_solve() -> dict:
         try:
             result = state.wizard.solve_corners()
         except (ValueError, RuntimeError) as exc:
-            raise HTTPException(400, str(exc)) from exc
+            raise HTTPException(400, _detail(exc)) from exc
         return {"result": result.to_dict(), "report": result.report(),
                 "meets_target": result.max_error_mm < 2.0}
 
@@ -672,7 +804,7 @@ def create_app(cfg: MachineConfig | None = None,
             return state.wizard.set_reference((request.x, request.y),
                                               request.left_mm, request.right_mm)
         except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
+            raise HTTPException(400, _detail(exc)) from exc
 
     @app.post("/api/calibration/skip-reference")
     async def calib_skip_reference() -> dict:
@@ -684,7 +816,7 @@ def create_app(cfg: MachineConfig | None = None,
             pattern = state.wizard.build_pattern(n_x=request.n_x, n_y=request.n_y,
                                                  inset_mm=request.inset_mm)
         except Exception as exc:
-            raise HTTPException(400, str(exc)) from exc
+            raise HTTPException(400, _detail(exc)) from exc
         state.last_toolpath = pattern.toolpath
         return {**state.wizard.state(), "paths": _toolpath_json(pattern.toolpath)}
 
@@ -695,7 +827,7 @@ def create_app(cfg: MachineConfig | None = None,
         try:
             await m.run_toolpath(state.wizard.toolpath, title="calibration")
         except Exception as exc:
-            raise HTTPException(409, str(exc)) from exc
+            raise HTTPException(409, _detail(exc)) from exc
         return m.snapshot()
 
     @app.post("/api/calibration/measure")
@@ -704,14 +836,14 @@ def create_app(cfg: MachineConfig | None = None,
             return state.wizard.record_many(
                 [{"index": m.index, "x": m.x, "y": m.y} for m in measurements])
         except (ValueError, RuntimeError) as exc:
-            raise HTTPException(400, str(exc)) from exc
+            raise HTTPException(400, _detail(exc)) from exc
 
     @app.post("/api/calibration/solve")
     async def calib_solve(model: str = "auto") -> dict:
         try:
             result = state.wizard.solve(model=model)  # type: ignore[arg-type]
         except (ValueError, RuntimeError) as exc:
-            raise HTTPException(400, str(exc)) from exc
+            raise HTTPException(400, _detail(exc)) from exc
         return {"result": result.to_dict(), "report": result.report(),
                 "meets_target": result.max_error_mm < 2.0}
 
@@ -720,7 +852,7 @@ def create_app(cfg: MachineConfig | None = None,
         try:
             path = state.wizard.save()
         except RuntimeError as exc:
-            raise HTTPException(400, str(exc)) from exc
+            raise HTTPException(400, _detail(exc)) from exc
         return {"saved_to": str(path),
                 "note": "restart the server to load the new calibration"}
 
@@ -737,12 +869,177 @@ def create_app(cfg: MachineConfig | None = None,
                 if i < len(tuner.revolver):
                     tuner.set_revolver(i, value)
         if request.test:
-            axis = cfg.servo.pen.axis
+            pen = cfg.servo.pen
+            # This test parks the pen at absolute axis positions, which on a
+            # continuous-rotation servo is a speed command -- it spins the horn
+            # instead of lifting it, and keeps spinning after the test ends.
+            # Refuse rather than leaving a button that runs the servo away
+            # (DECISIONS D-039).
+            try:
+                for value in (tuner.pen_down, tuner.pen_up):
+                    pen.check_positionable(value, "pen test target")
+            except ValueError as exc:
+                raise HTTPException(400, _detail(exc)) from exc
             feed = cfg.servo.feed_units_min
             for value in (tuner.pen_down, tuner.pen_up):
-                await m.driver.send_line(f"G1 {axis}{value:.2f} F{feed:.0f}")
+                await m.driver.send_line(f"G1 {pen.axis}{value:.2f} F{feed:.0f}")
                 await m.driver.send_line("G4 P0.5")
-        return tuner.to_dict()
+        return {**tuner.to_dict(),
+                "drive_mode": cfg.servo.pen.drive_mode,
+                "positional": not cfg.servo.pen.is_continuous}
+
+    # ------------------------------------------------------------------
+    # continuous-rotation servo timing
+    # ------------------------------------------------------------------
+
+    @app.get("/api/calibration/servo-timing")
+    async def servo_timing_state() -> dict:
+        return state.servo_timing.to_dict()
+
+    @app.post("/api/calibration/servo-timing/settings")
+    async def servo_timing_settings(
+            request: ServoTimingSettingsRequest) -> dict:
+        calib = state.servo_timing
+        if request.pulse_offset_us is not None:
+            # Changing the pulse changes the speed, so anything measured at
+            # the old one is no longer about this servo.
+            if request.pulse_offset_us != calib.pulse_offset_us:
+                calib.clear()
+            calib.pulse_offset_us = request.pulse_offset_us
+        if request.budget_deg is not None:
+            calib.budget_deg = request.budget_deg
+        if request.reference_overdrive_deg is not None:
+            calib.reference_overdrive_deg = request.reference_overdrive_deg
+        return calib.to_dict()
+
+    @app.post("/api/calibration/servo-timing/burst")
+    async def servo_timing_burst(request: ServoTimingBurstRequest,
+                                 m: Machine = Depends(machine_or_503)) -> dict:
+        calib = state.servo_timing
+        if request.pulse_offset_us is not None:
+            if request.pulse_offset_us != calib.pulse_offset_us:
+                calib.clear()
+            calib.pulse_offset_us = request.pulse_offset_us
+        try:
+            lines = calib.burst_lines(request.direction, request.duration_s)
+        except ValueError as exc:
+            raise HTTPException(400, _detail(exc)) from exc
+        for line in lines:
+            await m.driver.send_line(line)
+        return {"sent": lines, "state": calib.to_dict()}
+
+    @app.post("/api/calibration/servo-timing/record")
+    async def servo_timing_record(request: ServoTimingRecordRequest) -> dict:
+        try:
+            state.servo_timing.record(request.direction, request.duration_s,
+                                      request.measured_deg)
+        except ValueError as exc:
+            raise HTTPException(400, _detail(exc)) from exc
+        return state.servo_timing.to_dict()
+
+    @app.post("/api/calibration/servo-timing/pen-test")
+    async def servo_timing_pen_test(request: ServoTimingPenTestRequest,
+                                    m: Machine = Depends(machine_or_503)) -> dict:
+        """Lift the pen and put it back, using timed bursts.
+
+        The ordinary pen test commands an axis position, which on a
+        continuous-rotation servo means "turn at this speed until told
+        otherwise" -- it would run away rather than lift. This drives the same
+        movement as a pair of bursts and reports where the estimate ended up.
+        """
+        from ..core.continuous_servo import (ContinuousServo,
+                                             ServoTravelExhausted)
+        calib = state.servo_timing
+        params = calib.result()
+        if params is None:
+            raise HTTPException(
+                400, "measure both directions first — a burst duration cannot "
+                     "be worked out from an unmeasured servo")
+
+        servo = ContinuousServo(params)
+        performed = []
+        try:
+            for delta in (request.lift_deg, -request.lift_deg):
+                burst = servo.move(delta)
+                for line in calib.burst_lines(burst.direction, burst.duration_s):
+                    await m.driver.send_line(line)
+                await m.driver.send_line(f"G4 P{params.settle_s:.3f}")
+                performed.append({"deg": round(delta, 1),
+                                  "dwell_ms": round(burst.duration_s * 1000)})
+        except ServoTravelExhausted as exc:
+            raise HTTPException(400, _detail(exc)) from exc
+
+        return {"bursts": performed, "estimate": servo.summary()}
+
+    @app.get("/api/calibration/pen-bursts")
+    async def pen_bursts_state() -> dict:
+        pen = cfg.servo.pen
+        return {"continuous": pen.is_continuous,
+                "bursts": pen.direct_bursts(),
+                "neutral_pos": pen.neutral_pos,
+                "pulse_window_us": [pen.min_pulse_us, pen.max_pulse_us]}
+
+    @app.post("/api/calibration/pen-bursts/try")
+    async def pen_burst_try(request: PenBurstTryRequest,
+                            m: Machine = Depends(machine_or_503)) -> dict:
+        """Fire one burst so it can be judged by eye."""
+        if request.offset_us == 0:
+            raise HTTPException(400, "a neutral pulse never moves a "
+                                     "continuous servo")
+        await m._emit_burst(request.offset_us, request.duration_s)
+        return {"fired": {"offset_us": request.offset_us,
+                          "duration_s": request.duration_s}}
+
+    @app.post("/api/calibration/pen-bursts")
+    async def pen_bursts_save(request: PenBurstsRequest) -> dict:
+        import yaml as _yaml
+        from ..config import _deep_merge, default_config_dir, save_calibration
+        if request.down_offset_us == 0 or request.up_offset_us == 0:
+            raise HTTPException(400, "a neutral pulse never moves a "
+                                     "continuous servo")
+        if (request.down_offset_us > 0) == (request.up_offset_us > 0):
+            raise HTTPException(
+                400, "down and up must turn the horn opposite ways, so their "
+                     "pulse offsets need opposite signs")
+        block = {"servo": {"pen": {"continuous": {
+            "down": {"offset_us": request.down_offset_us,
+                     "duration_s": request.down_duration_s},
+            "up": {"offset_us": request.up_offset_us,
+                   "duration_s": request.up_duration_s}}}}}
+        if not request.save:
+            return {"preview": block, "saved": False}
+        path = default_config_dir() / "calibration.yaml"
+        existing = {}
+        if path.is_file():
+            existing = _yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        written = save_calibration(_deep_merge(existing, block))
+        return {"saved_to": str(written), "saved": True, "written": block,
+                "note": "restart the server to load it"}
+
+    @app.post("/api/calibration/servo-timing/clear")
+    async def servo_timing_clear() -> dict:
+        state.servo_timing.clear()
+        return state.servo_timing.to_dict()
+
+    @app.post("/api/calibration/servo-timing/save")
+    async def servo_timing_save() -> dict:
+        import yaml as _yaml
+        from ..config import _deep_merge, default_config_dir, save_calibration
+        try:
+            block = state.servo_timing.to_yaml_dict()
+        except RuntimeError as exc:
+            raise HTTPException(400, _detail(exc)) from exc
+        # save_calibration replaces the whole overlay, so merge onto whatever
+        # is already there — otherwise saving servo timing would silently
+        # discard the geometry calibration.
+        existing_path = default_config_dir() / "calibration.yaml"
+        existing: dict = {}
+        if existing_path.is_file():
+            existing = _yaml.safe_load(
+                existing_path.read_text(encoding="utf-8")) or {}
+        path = save_calibration(_deep_merge(existing, block))
+        return {"saved_to": str(path), "written": block,
+                "note": "restart the server to load the new calibration"}
 
     # ------------------------------------------------------------------
     # fluidnc config

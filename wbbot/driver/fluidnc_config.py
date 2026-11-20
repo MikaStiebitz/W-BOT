@@ -7,7 +7,7 @@ between FluidNC versions and must be verified against the firmware actually
 installed.  That is honoured here in three ways:
 
 1. generation is **versioned** — :data:`SCHEMAS` holds one generator per
-   firmware generation, selected by ``schema`` (default ``"3.7"``);
+   firmware generation, selected by ``schema`` (see :data:`DEFAULT_SCHEMA`);
 2. the generated file carries a **verification header** listing exactly which
    keys to check with ``$CD`` / ``$Config/Dump`` on the real controller;
 3. :func:`verify_against_controller` compares a dump from the machine with
@@ -35,22 +35,44 @@ __all__ = [
     "write_fluidnc_config",
     "verify_against_controller",
     "VERIFY_KEYS",
+    "NO_SERVO_HEADER",
+    "SERVO_SELECTIONS",
+    "KINEMATICS_KEYS",
+    "verify_keys",
 ]
 
-DEFAULT_SCHEMA = "3.7"
+DEFAULT_SCHEMA = "3.9"
 
 #: Keys whose spelling is known to have moved between FluidNC generations.
 #: These are the ones to check first against ``$CD`` output.
-VERIFY_KEYS = (
-    "kinematics.wall_plotter.left_anchor_x",
-    "kinematics.wall_plotter.left_anchor_y",
-    "kinematics.wall_plotter.right_anchor_x",
-    "kinematics.wall_plotter.right_anchor_y",
-    "kinematics.wall_plotter.segment_length",
-    "axes.z.motor0.rc_servo.output_pin",
-    "axes.a.motor0.rc_servo.output_pin",
-    "stepping.engine",
-)
+#: FluidNC names the kinematics block after its C++ class, and that spelling
+#: has changed across releases. Measured on the machine, not guessed: 3.9.9
+#: answers anything else with ``[MSG:ERR: Ignored key ...]``, then silently
+#: runs Cartesian -- the config loads, the board reports no fault, and every
+#: coordinate is wrong. Hence one entry per release line.
+KINEMATICS_KEYS = {
+    "3.9": "WallPlotter",     # verified against FluidNC v3.9.9 on this board
+    "3.7": "wall_plotter",
+    "3.6": "wallplotter",
+}
+
+
+def verify_keys(schema: str = None) -> tuple[str, ...]:
+    """The keys worth diffing against a ``$CD`` dump for a given schema."""
+    kinematics = KINEMATICS_KEYS[schema or DEFAULT_SCHEMA]
+    return (
+        f"kinematics.{kinematics}.left_anchor_x",
+        f"kinematics.{kinematics}.left_anchor_y",
+        f"kinematics.{kinematics}.right_anchor_x",
+        f"kinematics.{kinematics}.right_anchor_y",
+        f"kinematics.{kinematics}.segment_length",
+        "axes.z.motor0.rc_servo.output_pin",
+        "axes.a.motor0.rc_servo.output_pin",
+        "stepping.engine",
+    )
+
+
+VERIFY_KEYS = verify_keys()
 
 
 def _header(cfg: MachineConfig, schema: str) -> str:
@@ -70,7 +92,7 @@ def _header(cfg: MachineConfig, schema: str) -> str:
         #
         # and compare at least these keys against this file:
         #
-        {chr(10).join('        #   - ' + k for k in VERIFY_KEYS)}
+        {chr(10).join('        #   - ' + k for k in verify_keys(schema))}
         #
         # If any of them differ, regenerate with a matching schema:
         #
@@ -132,6 +154,57 @@ def _servo_motor(pin: str, pwm_hz: int, min_us: int, max_us: int) -> dict:
     }
 
 
+#: Homing block for a servo axis, and the reason it is not just ``{cycle: 0}``.
+#:
+#: ``RcServo::set_location`` maps the axis position onto the pulse width with
+#: ``mapConstrain(pos, limitsMinPosition(axis), limitsMaxPosition(axis), ...)``,
+#: and ``Limits.cpp`` derives those bounds as::
+#:
+#:     positive_direction ? (mpos - max_travel, mpos) : (mpos, mpos + max_travel)
+#:
+#: ``positive_direction`` defaults to **true**, which puts a servo axis on
+#: ``(-180, 0)``. Every angle wbbot sends is positive, so all of them clamp to
+#: the same endpoint: the controller reports the position it was asked for and
+#: the horn never moves. Measured on the machine, FluidNC v3.9.9.
+_SERVO_HOMING = {"cycle": 0, "positive_direction": False}
+
+
+def _servo_axis(low: float, high: float, feed: float, motor: dict) -> dict:
+    """A servo axis whose FluidNC range is exactly the mechanically safe one.
+
+    With ``positive_direction: false`` the firmware's range is
+    ``(mpos, mpos + max_travel)``, so pinning ``mpos`` to the lower limit makes
+    the axis span ``[low, high]`` and nothing else. Two things follow:
+
+    * every reachable axis value is safe by construction, rather than the safe
+      range being a second bound sitting inside a wider axis that some code
+      path could miss;
+    * FluidNC drives a servo axis to position 0 on boot, before any command of
+      ours exists. A range like ``-90..+90`` therefore powers up centred, which
+      is what a linkage with a hard stop on either side needs.
+    """
+    # The axis rate is a *ceiling*, not the speed pen moves run at -- G-code
+    # still names its own feed. It has to be high, because "moving" a servo
+    # axis only rewrites a PWM value; the horn's real speed is the servo's own
+    # business. A low ceiling instead makes FluidNC ramp the pulse width
+    # slowly, so a burst meant to be rectangular comes out as a long triangle:
+    # measured at feed 3000, a 25-unit step took half a second in each
+    # direction, which swamped a 50 ms dwell by twenty to one and turned a
+    # continuous-rotation servo a quarter turn instead of a few degrees.
+    #
+    # At these values a 25-unit step is acceleration-limited to about 10 ms,
+    # which is short against any dwell worth timing.
+    return {
+        "steps_per_mm": 1.0,
+        "max_rate_mm_per_min": max(round(feed, 1), 600000.0),
+        "acceleration_mm_per_sec2": 1000000.0,
+        "max_travel_mm": round(high - low, 1),
+        "soft_limits": False,
+        "homing": {**_SERVO_HOMING, "mpos_mm": round(low, 1)},
+        "motor0": motor,
+    }
+
+
 def _generate_37(cfg: MachineConfig) -> dict:
     """FluidNC 3.7-style configuration."""
     drive = cfg.drive
@@ -144,10 +217,24 @@ def _generate_37(cfg: MachineConfig) -> dict:
     span = geo.anchor_distance_mm
     max_belt = span + cfg.board.height_mm
 
+    # FluidNC disables the motors idle_ms after a move, where 255 means never.
+    # The field is one byte, so anything above 254 ms is simply not expressible
+    # -- and silently truncating a request is how "disable after 5 s" became
+    # "disable after 0.254 s", which cuts the servo PWM a quarter second after
+    # every move (RcServo::set_disable writes a zero-width pulse) and, worse,
+    # de-energises the belt steppers while a gondola is hanging on them.
     idle_ms = 255
     if cfg.servo.idle_disable:
-        # FluidNC disables the motors after idle_ms; 255 means "never".
-        idle_ms = int(min(max(cfg.servo.idle_disable_after_s * 1000.0, 0), 254))
+        requested_ms = cfg.servo.idle_disable_after_s * 1000.0
+        if requested_ms > 254:
+            raise ValueError(
+                f"servo.idle_disable_after_s is {cfg.servo.idle_disable_after_s} s, "
+                f"but FluidNC's stepping.idle_ms tops out at 254 ms (255 = never "
+                f"disable). Set idle_disable_after_s to at most 0.254, or set "
+                f"idle_disable: false to keep the motors energised. Do not leave "
+                f"this to be truncated: it de-energises the belt motors mid-job "
+                f"and drops the gondola.")
+        idle_ms = int(max(requested_ms, 0))
 
     config: dict = {
         "name": "wbbot V-plotter",
@@ -160,6 +247,22 @@ def _generate_37(cfg: MachineConfig) -> dict:
             "pulse_us": 4,
             "dir_delay_us": 1,
             "disable_delay_us": 0,
+        },
+
+        # The DLC32 does not wire the stepper pins to the ESP32 directly: they
+        # hang off a shift register fed by I2S, which is why every step and
+        # direction pin below is an ``I2SO.n`` rather than a ``gpio.n``. Those
+        # names mean nothing without this block -- it names the three real GPIOs
+        # that clock the register. FluidNC's built-in defaults are for a
+        # different board, so leaving this out does not fail loudly; the config
+        # loads and the motors simply never move.
+        #
+        # Values verified against bdring/fluidnc-config-files,
+        # official/MKS_DLC32_21_XYZ.yaml.
+        "i2so": {
+            "bck_pin": "gpio.16",
+            "data_pin": "gpio.21",
+            "ws_pin": "gpio.17",
         },
 
         "kinematics": {
@@ -192,28 +295,30 @@ def _generate_37(cfg: MachineConfig) -> dict:
                 "motor0": _stepper_motor("I2SO.5", "I2SO.6",
                                          drive.invert_right),
             },
-            "z": {
-                # A servo axis is positioned, not stepped: 1 step/unit keeps
-                # G-code units identical to the degrees the tuner shows.
-                "steps_per_mm": 1.0,
-                "max_rate_mm_per_min": round(cfg.servo.feed_units_min, 1),
-                "acceleration_mm_per_sec2": 1000.0,
-                "max_travel_mm": round(pen.axis_max_travel, 1),
-                "soft_limits": False,
-                "homing": {"cycle": 0},
-                "motor0": _servo_motor(pen.output_pin, pen.pwm_hz,
-                                       pen.min_pulse_us, pen.max_pulse_us),
-            },
-            "a": {
-                "steps_per_mm": 1.0,
-                "max_rate_mm_per_min": round(cfg.servo.feed_units_min, 1),
-                "acceleration_mm_per_sec2": 1000.0,
-                "max_travel_mm": round(rev.axis_max_travel, 1),
-                "soft_limits": False,
-                "homing": {"cycle": 0},
-                "motor0": _servo_motor(rev.output_pin, rev.pwm_hz,
-                                       rev.min_pulse_us, rev.max_pulse_us),
-            },
+            # A servo axis is positioned, not stepped: 1 step/unit keeps
+            # G-code units identical to the degrees the tuner shows.
+            # Omitted when it has no pin, for the same reason as the revolver
+            # below: an rc_servo with output_pin NO_PIN invalidates the whole
+            # configuration and locks the machine out with error:9.
+            **({} if pen.output_pin in ("NO_PIN", "") else {
+                "z": _servo_axis(
+                    pen.limit_min, pen.limit_max, cfg.servo.feed_units_min,
+                    _servo_motor(pen.output_pin, pen.pwm_hz,
+                                 pen.min_pulse_us, pen.max_pulse_us)),
+            }),
+            # The revolver axis is omitted entirely when it has no pin.
+            # Declaring an rc_servo with output_pin NO_PIN is not merely
+            # ignored: FluidNC logs "RC Servo disabled: No output pin", marks
+            # the whole configuration invalid, and then refuses every motion
+            # command with error:9 -- so silencing one servo would lock the
+            # machine. Dropping the axis leaves a valid three-axis config and
+            # an undriven, limp servo, which is what "disconnected" should mean.
+            **({} if rev.output_pin in ("NO_PIN", "") else {
+                "a": _servo_axis(
+                    0.0, rev.axis_max_travel, cfg.servo.feed_units_min,
+                    _servo_motor(rev.output_pin, rev.pwm_hz,
+                                 rev.min_pulse_us, rev.max_pulse_us)),
+            }),
         },
 
         "start": {
@@ -228,6 +333,26 @@ def _generate_37(cfg: MachineConfig) -> dict:
         "enable_parking_override_control": False,
         "use_line_numbers": False,
     }
+    return config
+
+
+def _rename_kinematics(config: dict, key: str) -> dict:
+    """Move the kinematics block under a different spelling, in place."""
+    (_old, block), = config["kinematics"].items()
+    config["kinematics"] = {key: block}
+    return config
+
+
+def _generate_39(cfg: MachineConfig) -> dict:
+    """FluidNC 3.9-style: the block is the class name, ``WallPlotter``.
+
+    Verified on a real MKS DLC32 running v3.9.9. The 3.7 spelling loads
+    without complaint apart from one ``Ignored key`` line and then runs
+    Cartesian, so this is not a cosmetic difference.
+    """
+    config = _rename_kinematics(_generate_37(cfg), KINEMATICS_KEYS["3.9"])
+    config["meta"] = ("generated by wbbot for FluidNC 3.9 "
+                      "(kinematics key: 'WallPlotter')")
     return config
 
 
@@ -253,30 +378,135 @@ def _generate_36(cfg: MachineConfig) -> dict:
 
 #: Available schema generators, newest first.
 SCHEMAS: dict[str, Callable[[MachineConfig], dict]] = {
+    "3.9": _generate_39,
     "3.7": _generate_37,
     "3.6": _generate_36,
 }
 
 
+NO_SERVO_HEADER = """\
+# ---------------------------------------------------------------------
+# SERVO AXES REMOVED: {which}
+#
+# Neither servo pin is driven by this config, so both servos sit limp and
+# silent. Pen up/down and colour changes will fail - this is for working
+# on the motion system alone, or for parking a servo that must not move.
+#
+# Setting output_pin: NO_PIN does NOT achieve this. FluidNC then logs
+# 'RC Servo disabled: No output pin', marks the whole configuration
+# invalid, and refuses every motion command with error:9 - silencing one
+# servo locks up the entire machine. The axis has to be absent, not
+# pinless.
+# ---------------------------------------------------------------------
+"""
+
+
+COMMISSIONING_HEADER = """\
+# ---------------------------------------------------------------------
+# COMMISSIONING CONFIG - NOT FOR DRAWING
+#
+# The wallplotter kinematics block has been REMOVED, so FluidNC falls back
+# to plain Cartesian: X drives the left belt motor directly, Y the right.
+#
+# That is the only way to test one motor on its own. With the wallplotter
+# kinematics active, a single `G0 X10` is converted into BOTH belt lengths
+# and moves both motors - useless when only one is wired, and dangerous
+# once the belts are on.
+#
+#   $J=G91 X80 F300     ->  left motor turns exactly one revolution
+#                           (40 teeth x 2 mm = 80 mm of belt)
+#
+# WITH THIS CONFIG LOADED, DO NOT HANG THE GONDOLA. One belt would pull
+# on its own. Belts and gondola go on only after the real config is back.
+#
+# When the motors check out:
+#     wbbot fluidnc-config -o config/fluidnc/config.yaml
+# and upload that instead.
+# ---------------------------------------------------------------------
+"""
+
+
+SERVO_SELECTIONS = {
+    "both": ("pen", "revolver"),
+    "pen": ("pen",),
+    "revolver": ("revolver",),
+    "none": (),
+}
+
+
+def _servo_selection(servos: bool | str) -> tuple[str, ...]:
+    """Normalise the ``servos`` argument to the set of servos to emit."""
+    if servos is True:
+        return SERVO_SELECTIONS["both"]
+    if servos is False:
+        return SERVO_SELECTIONS["none"]
+    try:
+        return SERVO_SELECTIONS[str(servos).lower()]
+    except KeyError:
+        raise ValueError(
+            f"unknown servo selection {servos!r}; expected one of "
+            f"{', '.join(sorted(SERVO_SELECTIONS))}") from None
+
+
 def generate_fluidnc_config(cfg: MachineConfig,
-                            schema: str = DEFAULT_SCHEMA) -> str:
-    """Return the FluidNC YAML text for this machine."""
+                            schema: str = DEFAULT_SCHEMA, *,
+                            commissioning: bool = False,
+                            servos: bool | str = True) -> str:
+    """Return the FluidNC YAML text for this machine.
+
+    ``commissioning=True`` drops the kinematics block so each motor can be
+    driven on its own axis — see :data:`COMMISSIONING_HEADER`.
+
+    ``servos`` selects which servo axes to emit: ``True``/``"both"``,
+    ``False``/``"none"``, or ``"pen"`` / ``"revolver"`` for one of them. A
+    dropped axis leaves its pin undriven, so that servo sits limp and silent.
+
+    This is a bring-up state, not a property of the machine, which is why it
+    lives here rather than as ``NO_PIN`` in ``machine.yaml``: that file
+    describes the plotter being built, and a servo waiting to be replaced
+    should not rewrite it. Being able to keep one servo while silencing the
+    other matters in practice -- measuring the pen servo needs its axis
+    present, while a revolver that spins on its own must not be driven.
+    """
     if schema not in SCHEMAS:
         raise ValueError(
             f"unknown FluidNC schema {schema!r}; available: "
             f"{', '.join(sorted(SCHEMAS))}")
-    body = yaml.safe_dump(to_plain(SCHEMAS[schema](cfg)), sort_keys=False,
+    config = SCHEMAS[schema](cfg)
+    header = _header(cfg, schema)
+    keep = _servo_selection(servos)
+    dropped = []
+    if "pen" not in keep:
+        dropped.append(cfg.servo.pen.axis.lower())
+    if "revolver" not in keep:
+        dropped.append(cfg.servo.revolver.axis.lower())
+    for axis in dropped:
+        config["axes"].pop(axis, None)
+    if dropped:
+        header += NO_SERVO_HEADER.format(
+            which=", ".join(sorted(dropped)).upper())
+    if commissioning:
+        # No kinematics section at all: FluidNC then uses Cartesian.
+        config.pop("kinematics", None)
+        config["name"] = "wbbot COMMISSIONING - cartesian, do not draw"
+        header += COMMISSIONING_HEADER
+    body = yaml.safe_dump(to_plain(config), sort_keys=False,
                           default_flow_style=False, allow_unicode=False)
-    return _header(cfg, schema) + body
+    return header + body
 
 
 def write_fluidnc_config(cfg: MachineConfig, path: str | Path | None = None,
-                         schema: str = DEFAULT_SCHEMA) -> Path:
+                         schema: str = DEFAULT_SCHEMA, *,
+                         commissioning: bool = False,
+                         servos: bool | str = True) -> Path:
     """Write ``config/fluidnc/config.yaml`` (or wherever you point it)."""
     from ..config import default_config_dir
     target = Path(path) if path else default_config_dir() / "fluidnc" / "config.yaml"
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(generate_fluidnc_config(cfg, schema), encoding="utf-8")
+    target.write_text(
+        generate_fluidnc_config(cfg, schema, commissioning=commissioning,
+                                servos=servos),
+        encoding="utf-8")
     return target
 
 
@@ -311,7 +541,8 @@ def verify_against_controller(cfg: MachineConfig, dumped_yaml: str,
 
     missing: list[str] = []
     mismatched: list[dict] = []
-    for key in VERIFY_KEYS:
+    checked = verify_keys(schema)
+    for key in checked:
         if key not in actual:
             missing.append(key)
         elif key in expected and str(actual[key]) != str(expected[key]):
@@ -332,6 +563,6 @@ def verify_against_controller(cfg: MachineConfig, dumped_yaml: str,
         "schema": schema,
         "missing_keys": missing,
         "mismatched": mismatched,
-        "checked": list(VERIFY_KEYS),
+        "checked": list(checked),
         "notes": notes,
     }

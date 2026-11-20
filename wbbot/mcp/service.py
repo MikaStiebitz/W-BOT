@@ -204,6 +204,276 @@ class PlotterService:
     # state and control
     # ==================================================================
 
+    # ==================================================================
+    # hardware bring-up
+    #
+    # These exist because every one of them had to be done by hand, through
+    # throwaway scripts, to get this machine running -- and each script had to
+    # take the serial port away from whatever else held it. As tools they keep
+    # the port in one place and keep the hard-won rules attached to the
+    # operation instead of to somebody's memory.
+    # ==================================================================
+
+    async def list_ports(self) -> ToolResult:
+        """Serial ports the host can see."""
+        from .bringup import list_serial_ports          # noqa: PLC0415
+        ports = list_serial_ports()
+        return ok(ports=ports,
+                  note="No port at all usually means the controller has no "
+                       "24 V: the DLC32 powers its USB chip from the supply, "
+                       "not from the USB bus.")
+
+    async def controller_info(self) -> ToolResult:
+        """Firmware identification and the current status report."""
+        from .bringup import capture_messages           # noqa: PLC0415
+        driver = self.machine.driver
+        if not driver.connected:
+            return fail("not connected to a controller")
+        async with capture_messages(driver) as lines:
+            await driver.send_line("$I", timeout=5.0)
+            await asyncio.sleep(0.3)
+        status = driver.status
+        return ok(identification=list(lines), state=status.state,
+                  position=status.to_dict())
+
+    async def read_boot_log(self, settle_s: float = 6.0) -> ToolResult:
+        """Reboot the controller and return everything it reports on the way up.
+
+        The only proof that a configuration is in effect. An uploaded
+        config.yaml does nothing until the next reset, and a config with a
+        rejected key still yields a machine that answers every command --
+        with the wrong kinematics and every coordinate silently wrong.
+        """
+        from .bringup import reset_and_read_boot_log    # noqa: PLC0415
+        driver = self.machine.driver
+        if not driver.connected:
+            return fail("not connected to a controller")
+        result = await reset_and_read_boot_log(driver, settle_s=settle_s)
+        summary = result["summary"]
+        return ok(**result,
+                  config_valid=summary["config_valid"],
+                  hint=None if summary["config_valid"] else
+                       "The boot log contains ERR lines: the controller did "
+                       "not accept the configuration as written.")
+
+    async def send_gcode(self, lines: list[str],
+                         timeout_s: float = 30.0) -> ToolResult:
+        """Send raw lines to the controller and report each reply.
+
+        For bring-up and diagnosis. Nothing here is checked against the safe
+        area, so it is not a drawing path.
+        """
+        from .bringup import capture_messages           # noqa: PLC0415
+        driver = self.machine.driver
+        if not driver.connected:
+            return fail("not connected to a controller")
+        results = []
+        async with capture_messages(driver) as messages:
+            for line in lines:
+                try:
+                    await driver.send_line(line, timeout=timeout_s)
+                    results.append({"line": line, "reply": "ok"})
+                except Exception as exc:
+                    results.append({"line": line,
+                                    "reply": f"{type(exc).__name__}: {exc}"})
+                    break
+        return ok(sent=results, messages=list(messages),
+                  state=driver.status.state)
+
+    async def generate_config(self, schema: str | None = None,
+                              servos: str = "both",
+                              commissioning: bool = False) -> ToolResult:
+        """Render the FluidNC configuration for this machine."""
+        from ..driver.fluidnc_config import (            # noqa: PLC0415
+            DEFAULT_SCHEMA, SCHEMAS, generate_fluidnc_config)
+        schema = schema or DEFAULT_SCHEMA
+        if schema not in SCHEMAS:
+            return fail(f"unknown schema {schema!r}; available: "
+                        f"{', '.join(sorted(SCHEMAS))}")
+        try:
+            text = generate_fluidnc_config(self.cfg, schema,
+                                           commissioning=commissioning,
+                                           servos=servos)
+        except Exception as exc:
+            return fail(f"{type(exc).__name__}: {exc}")
+        return ok(schema=schema, servos=servos, commissioning=commissioning,
+                  yaml=text, bytes=len(text.encode("utf-8")))
+
+    async def upload_config(self, schema: str | None = None,
+                            servos: str = "both",
+                            commissioning: bool = False,
+                            reboot: bool = True) -> ToolResult:
+        """Generate the config, send it, and prove it took effect.
+
+        The reboot is not optional politeness: FluidNC keeps running the old
+        configuration until it resets, so an upload without one leaves the
+        machine behaving exactly as before while the file on disk says
+        otherwise. Two measurements were once taken against a config in that
+        state and agreed perfectly, which is how the trap was found.
+        """
+        from .bringup import upload_file_xmodem         # noqa: PLC0415
+        generated = await self.generate_config(schema=schema, servos=servos,
+                                               commissioning=commissioning)
+        if not generated.get("ok"):
+            return generated
+        try:
+            sent = await upload_file_xmodem(self.machine.driver,
+                                            generated["yaml"])
+        except Exception as exc:
+            return fail(f"upload failed: {type(exc).__name__}: {exc}")
+        if not sent.get("ok"):
+            return fail("the XMODEM transfer was not acknowledged", **sent)
+        if not reboot:
+            return ok(**sent,
+                      warning="Not rebooted, so the controller is still "
+                              "running the previous configuration.")
+        boot = await self.read_boot_log()
+        return ok(uploaded=sent, boot=boot.get("summary"),
+                  config_valid=boot.get("config_valid"),
+                  errors=boot.get("summary", {}).get("errors", []))
+
+    async def verify_config(self, schema: str | None = None) -> ToolResult:
+        """Diff the controller's running configuration against ours."""
+        from ..driver.fluidnc_config import (            # noqa: PLC0415
+            DEFAULT_SCHEMA, verify_against_controller)
+        from .bringup import capture_messages           # noqa: PLC0415
+        driver = self.machine.driver
+        if not driver.connected:
+            return fail("not connected to a controller")
+        async with capture_messages(driver) as lines:
+            await driver.send_line("$CD", timeout=20.0)
+            await asyncio.sleep(1.0)
+        dump = "\n".join(lines)
+        report = verify_against_controller(self.cfg, dump,
+                                           schema or DEFAULT_SCHEMA)
+        if report.get("ok"):
+            return ok(**report, dump_lines=len(lines))
+        # A mismatch is a finding, not a crash -- but it has to say what it
+        # found. Returning ok:false with no message is the same empty-error
+        # bug the HTTP layer had.
+        missing = report.get("missing_keys") or []
+        mismatched = report.get("mismatched") or []
+        summary = report.get("error") or ", ".join(filter(None, [
+            f"{len(missing)} key(s) absent from the controller" if missing else "",
+            f"{len(mismatched)} value(s) differ" if mismatched else ""]))
+        # Strip the keys fail() owns, or a None "error" in the report would
+        # overwrite the message and reproduce the empty-error bug exactly.
+        details = {k: v for k, v in report.items() if k not in ("ok", "error")}
+        return fail(summary or "the controller configuration does not match",
+                    **details, dump_lines=len(lines))
+
+    # ==================================================================
+    # continuous-rotation servo timing
+    #
+    # Such a servo reads pulse width as speed, not angle, and has no feedback,
+    # so it can only be driven by the clock: a burst turns
+    # edge_deg + deg_per_s * dwell, and both terms have to be measured. Giving
+    # one an axis position instead spins it without stopping.
+    # ==================================================================
+
+    @property
+    def servo_timing(self):
+        from ..calib.servo_timing import (               # noqa: PLC0415
+            ContinuousServoCalibrator)
+        if getattr(self, "_servo_timing", None) is None:
+            self._servo_timing = ContinuousServoCalibrator(self.cfg)
+        return self._servo_timing
+
+    async def servo_timing_state(self) -> ToolResult:
+        """Measurements so far, the fitted model, and what is still missing."""
+        return ok(**self.servo_timing.to_dict())
+
+    async def servo_settings(self, pulse_offset_us: float | None = None,
+                             budget_deg: float | None = None,
+                             reference_overdrive_deg: float | None = None
+                             ) -> ToolResult:
+        """Adjust the burst parameters.
+
+        Changing the pulse offset discards the measurements: a speed measured
+        at one offset says nothing about another.
+        """
+        calib = self.servo_timing
+        if pulse_offset_us is not None:
+            if pulse_offset_us != calib.pulse_offset_us:
+                calib.clear()
+            calib.pulse_offset_us = pulse_offset_us
+        if budget_deg is not None:
+            calib.budget_deg = budget_deg
+        if reference_overdrive_deg is not None:
+            calib.reference_overdrive_deg = reference_overdrive_deg
+        return ok(**calib.to_dict())
+
+    async def servo_burst(self, direction: int, duration_s: float,
+                          ) -> ToolResult:
+        """Run one timed burst so a human can observe how far it turned."""
+        driver = self.machine.driver
+        if not driver.connected:
+            return fail("not connected to a controller")
+        try:
+            lines = self.servo_timing.burst_lines(direction, duration_s)
+        except ValueError as exc:
+            return fail(str(exc))
+        for line in lines:
+            await driver.send_line(line)
+        return ok(sent=lines, direction=direction, duration_s=duration_s,
+                  next_step="Observe the rotation and report it with "
+                            "servo_record.")
+
+    async def servo_record(self, direction: int, duration_s: float,
+                           measured_deg: float) -> ToolResult:
+        """Record an observed rotation.
+
+        Two **different** dwells per direction are needed: a burst turns
+        edge_deg + deg_per_s * dwell, and samples all taken at one dwell cannot
+        separate the constant term from the proportional one.
+        """
+        try:
+            self.servo_timing.record(direction, duration_s, measured_deg)
+        except ValueError as exc:
+            return fail(str(exc))
+        return ok(**self.servo_timing.to_dict())
+
+    async def servo_pen_test(self, lift_deg: float = 20.0) -> ToolResult:
+        """Lift the pen and set it back down, as timed bursts."""
+        from ..core.continuous_servo import (            # noqa: PLC0415
+            ContinuousServo, ServoTravelExhausted)
+        driver = self.machine.driver
+        if not driver.connected:
+            return fail("not connected to a controller")
+        params = self.servo_timing.result()
+        if params is None:
+            return fail("measure both directions first — a burst duration "
+                        "cannot be worked out from an unmeasured servo")
+        servo, performed = ContinuousServo(params), []
+        try:
+            for delta in (lift_deg, -lift_deg):
+                burst = servo.move(delta)
+                for line in self.servo_timing.burst_lines(burst.direction,
+                                                          burst.duration_s):
+                    await driver.send_line(line)
+                performed.append({"deg": delta,
+                                  "dwell_ms": round(burst.duration_s * 1000)})
+        except ServoTravelExhausted as exc:
+            return fail(str(exc))
+        return ok(bursts=performed, estimate=servo.summary())
+
+    async def servo_save_timing(self) -> ToolResult:
+        """Merge the fitted parameters into calibration.yaml."""
+        import yaml as _yaml                             # noqa: PLC0415
+        from ..config import (_deep_merge, default_config_dir,  # noqa: PLC0415
+                              save_calibration)
+        try:
+            block = self.servo_timing.to_yaml_dict()
+        except RuntimeError as exc:
+            return fail(str(exc))
+        path = default_config_dir() / "calibration.yaml"
+        existing = {}
+        if path.is_file():
+            existing = _yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        written = save_calibration(_deep_merge(existing, block))
+        return ok(saved_to=str(written), written=block,
+                  note="restart the server to load it")
+
     async def get_status(self) -> ToolResult:
         snap = self.machine.snapshot()
         return ok(**snap,

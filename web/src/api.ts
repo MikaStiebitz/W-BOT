@@ -1,6 +1,6 @@
 import type {
   AmsState, BoardConfig, CalibrationState, CornerState, Heatmap, LiveStatus,
-  LiveStroke, PipelineResult, SketchStatus, Status, WsFrame,
+  LiveStroke, PipelineResult, ServoTiming, SketchStatus, Status, WsFrame,
 } from "./types";
 
 const BASE = "";
@@ -78,6 +78,27 @@ export const api = {
     post<CalibrationState>("/api/calibration/measure", measurements),
   calibSolve: () => post<{ result: Record<string, unknown>; report: string; meets_target: boolean }>("/api/calibration/solve"),
   calibSave: () => post<{ saved_to: string; note: string }>("/api/calibration/save"),
+  servoTiming: () => request<ServoTiming>("/api/calibration/servo-timing"),
+  servoTimingSettings: (body: { pulse_offset_us?: number; budget_deg?: number; reference_overdrive_deg?: number }) =>
+    post<ServoTiming>("/api/calibration/servo-timing/settings", body),
+  servoTimingBurst: (direction: number, duration_s: number) =>
+    post<{ sent: string[]; state: ServoTiming }>("/api/calibration/servo-timing/burst", { direction, duration_s }),
+  servoTimingRecord: (direction: number, duration_s: number, measured_deg: number) =>
+    post<ServoTiming>("/api/calibration/servo-timing/record", { direction, duration_s, measured_deg }),
+  servoTimingPenTest: (lift_deg: number) =>
+    post<{ bursts: { deg: number; dwell_ms: number }[]; estimate: Record<string, unknown> }>(
+      "/api/calibration/servo-timing/pen-test", { lift_deg }),
+  penBursts: () => request<{ continuous: boolean; bursts: null | {
+      down: { offset_us: number; duration_s: number };
+      up: { offset_us: number; duration_s: number } } }>("/api/calibration/pen-bursts"),
+  penBurstTry: (offset_us: number, duration_s: number) =>
+    post<{ fired: unknown }>("/api/calibration/pen-bursts/try", { offset_us, duration_s }),
+  penBurstsSave: (body: { down_offset_us: number; down_duration_s: number;
+                          up_offset_us: number; up_duration_s: number; save: boolean }) =>
+    post<{ saved: boolean; saved_to?: string }>("/api/calibration/pen-bursts", body),
+  servoTimingClear: () => post<ServoTiming>("/api/calibration/servo-timing/clear"),
+  servoTimingSave: () => post<{ saved_to: string }>("/api/calibration/servo-timing/save"),
+
   calibServo: (body: { pen_up?: number; pen_down?: number; revolver?: number[]; test?: boolean }) =>
     post<CalibrationState["servo"]>("/api/calibration/servo", body),
 

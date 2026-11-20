@@ -231,10 +231,18 @@ def test_servo_tuner_starts_from_the_config(cfg):
     assert tuner.validate() == []
 
 
-def test_servo_tuner_clamps_to_the_axis_range(cfg):
+def test_servo_tuner_clamps_to_the_pen_linkage_range(cfg):
+    """Not the axis range -- the linkage ends well before the axis does.
+
+    The pen lift has a hard mechanical stop on either side; jogging the tuner
+    past it would break the linkage, so the limits are what bound the jog
+    (DECISIONS D-031). Clamping is right here because this is a jog control.
+    """
+    pen = cfg.servo.pen
     tuner = ServoTuner(cfg)
-    assert tuner.set_pen_up(9999) == cfg.servo.pen.axis_max_travel
-    assert tuner.set_pen_down(-50) == 0.0
+    assert tuner.set_pen_up(9999) == pen.limit_max
+    assert tuner.set_pen_down(-9999) == pen.limit_min
+    assert pen.limit_max <= pen.axis_max_travel
 
 
 def test_servo_tuner_flags_an_unusable_pen_stroke(cfg):

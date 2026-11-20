@@ -17,6 +17,7 @@ Safety rules encoded here, not left to callers:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 from dataclasses import dataclass, field
@@ -276,6 +277,14 @@ class Machine:
             self._emit("error", message=str(exc))
             raise
         self.last_error = None
+        if not self.driver.connected:
+            # The link died during the handshake. Declaring IDLE here would
+            # overwrite the DISCONNECTED the drop handler just set, and the UI
+            # would show a ready machine on a dead link -- which is the one
+            # thing a status display must never do.
+            raise ConnectionLost(
+                "the link dropped while connecting; the controller is not "
+                "reachable")
         if self.driver.status.is_alarm:
             self._set_state(MachineState.ALARM, "controller reports alarm")
         else:
@@ -486,19 +495,144 @@ class Machine:
                                 title=f"{self.progress.title} (resumed)",
                                 resume_from_stroke=self._resume_stroke)
 
+    #: Shown when the stop never left the host. Deliberately blunt: the only
+    #: thing that helps at that point is the power switch.
+    #: The stop reached the controller but a servo could not be parked. On a
+    #: continuous-rotation servo that means it is still turning.
+    #: How long the post-stop servo parking may take. The stop itself has
+    #: already happened by then; this only decides how long the caller waits.
+    PARK_BUDGET_S = 6.0
+
+    ESTOP_SERVOS_RUNNING = (
+        "STOPPED, BUT A SERVO COULD NOT BE PARKED — if a continuous-rotation "
+        "servo is fitted it is still turning. Cut the power.")
+
+    ESTOP_UNREACHABLE = (
+        "EMERGENCY STOP DID NOT REACH THE CONTROLLER — the machine may still "
+        "be moving. Cut the power.")
+
+    async def _signal_stop(self) -> bool:
+        """Try to make the controller stop. True if the bytes went out.
+
+        The **soft reset must be last**, because what matters is the state the
+        controller is left in, not which byte goes first. Both are single
+        realtime bytes sent milliseconds apart, so either order stops the
+        machine; but a feed hold issued *after* the reset leaves FluidNC
+        sitting in ``Hold``, and in that state it does not answer ``$X`` -- so
+        the stop worked and the machine could then never be cleared. Measured
+        exactly that way (DECISIONS D-040).
+
+        Neither byte stops a servo, which is the part that took longest to
+        learn — see :meth:`_park_servos`.
+        """
+        try:
+            await self.driver.feed_hold()
+            await self.driver.soft_reset()
+            return True
+        except Exception:
+            log.warning("e-stop could not reach the controller", exc_info=True)
+            return False
+
+    async def _park_servos(self) -> bool:
+        """Drive every servo axis to its neutral pulse. Returns True on success.
+
+        **A soft reset does not do this.** FluidNC keeps the machine position
+        across a reset, so a servo axis left at a non-neutral value goes
+        straight back to the same pulse width when the controller returns. On a
+        continuous-rotation servo a pulse *is* a speed, so the horn simply
+        resumes turning — measured directly: after a reset the status still
+        read ``MPos:0.000,0.000,20.000`` and the servo kept going (D-041).
+
+        So the stop has to say so explicitly, and it has to come after the
+        reset: the reset empties the planner, and only then does a single move
+        execute immediately instead of queueing behind whatever was running.
+        """
+        if not await self.driver.wait_until_responsive(timeout=6.0):
+            return False
+
+        # Only park axes the controller actually has. machine.yaml describes
+        # the wiring, but the firmware config may deliberately omit a servo
+        # (for instance while the wrong part is fitted), and commanding a
+        # missing axis earns error:20 and desynchronises nothing useful. The
+        # status report gives the truth for free: MPos carries one figure per
+        # configured axis.
+        axis_count = len(self.driver.status.mpos)
+        order = "XYZABC"
+        servos = [s for s in (self.cfg.servo.pen, self.cfg.servo.revolver)
+                  if s.output_pin not in ("NO_PIN", "")
+                  and s.axis in order and order.index(s.axis) < axis_count]
+        if not servos:
+            return True
+
+        try:
+            # The alarm an e-stop leaves blocks every G-code line -- send_line
+            # re-raises it rather than sending -- so it has to go first, and
+            # its failure has to count as a failure to park.
+            # One attempt: this is best-effort cleanup inside a time box, and
+            # clear_alarm() will unlock properly, with retries, afterwards.
+            await self.driver.unlock(attempts=1)
+            for servo in servos:
+                neutral = getattr(servo, "neutral_pos", None)
+                if neutral is None:
+                    continue
+                await self.driver.send_line(
+                    f"G1 {servo.axis}{neutral:.3f} F60000", timeout=5.0)
+            return True
+        except Exception:
+            log.warning("could not park the servos during the stop",
+                        exc_info=True)
+            return False
+
     async def emergency_stop(self) -> None:
         """Stop now. Correctness of position is explicitly not a goal here."""
         self._cancel_event.set()
         self._pause_event.set()
-        try:
-            await self.driver.feed_hold()
-            await self.driver.soft_reset()
-        except Exception:
-            log.warning("e-stop could not reach the controller", exc_info=True)
+
+        reached = await self._signal_stop()
+        if not reached and not self.transport.connected:
+            # Only when the link is genuinely gone. Reopening a serial port
+            # that still works is not free: on this board the modem control
+            # lines drive the ESP32's reset circuit, so every open resets the
+            # controller -- and repeating that cycled the CH340 into a state
+            # where Windows reported the device as "not functioning" and no
+            # further open succeeded (DECISIONS D-049). A dead link is still
+            # worth one attempt, because that is exactly what an e-stop is for.
+            log.warning("e-stop: reopening the link and trying again")
+            try:
+                await self.driver.disconnect()
+            except Exception:
+                pass
+            try:
+                await self.driver.connect()
+                reached = await self._signal_stop()
+            except Exception:
+                log.warning("e-stop could not reopen the link", exc_info=True)
+
+        # Only now, with the planner flushed, is a servo command immediate.
+        # Strictly time-boxed: the stop bytes are already out, so this is a
+        # follow-up, and an emergency stop that blocks its caller for fifteen
+        # seconds is not one. Retrying the unlock here is what made it do
+        # exactly that.
+        parked = False
+        if reached:
+            try:
+                parked = await asyncio.wait_for(self._park_servos(),
+                                                timeout=self.PARK_BUDGET_S)
+            except asyncio.TimeoutError:
+                log.warning("parking the servos did not finish within %.1f s",
+                            self.PARK_BUDGET_S)
+
         await self._stop_job_task()
         if self.progress.stroke_index is not None:
             self._resume_stroke = self.progress.stroke_index
         self._set_state(MachineState.ESTOP, "emergency stop")
+        if reached and not parked:
+            self.last_error = self.ESTOP_SERVOS_RUNNING
+        if not reached:
+            # Never let a failed stop look like a successful one. Before this,
+            # the state went to ESTOP either way and the UI reported "stopped"
+            # while the machine kept going.
+            self.last_error = self.ESTOP_UNREACHABLE
         self._emit("estop")
 
     async def clear_alarm(self) -> None:
@@ -507,6 +641,16 @@ class Machine:
             return
         if not self.driver.connected:
             raise FluidNCError("not connected")
+        # An e-stop soft-resets the controller, and it takes about a second and
+        # a half to come back. Sending "$X" into that window loses it, and the
+        # machine then sits in ESTOP with a timeout that has no message.
+        if not await self.driver.wait_until_responsive():
+            raise FluidNCError(
+                "the controller is not answering status requests, so the alarm "
+                "cannot be cleared. Check the USB link and the 24 V supply; if "
+                "the machine is still moving, cut the power.")
+        # driver.unlock() owns the retry: the race it works around is inherent
+        # to unlocking after a reset, so every caller needs the same handling.
         await self.driver.unlock()
         await self._safe_stop()
         self.last_error = None
@@ -539,11 +683,23 @@ class Machine:
         if reason is not None:
             raise SafeAreaViolation(f"({x:.1f}, {y:.1f}) mm is not reachable: {reason}")
         start = self.driver.status.xy
-        violations = self.safe_area.check_segment(start, (x, y))
-        if violations:
-            raise SafeAreaViolation(
-                f"the path from ({start[0]:.0f}, {start[1]:.0f}) to "
-                f"({x:.0f}, {y:.0f}) leaves the safe area", violations)
+        if self.safe_area.reason(start) is not None:
+            # Already outside: this is a recovery move, and the path check
+            # cannot pass by construction because the start point itself
+            # fails it. Refusing here means a machine that powers up believing
+            # it is at (0, 0) -- the board corner, which the margin and the
+            # tension limit both exclude -- can never be moved anywhere at
+            # all. The destination is checked above, so the move can only be
+            # towards safety.
+            log.warning("moving from (%.0f, %.0f), which is outside the safe "
+                        "area, to (%.0f, %.0f): recovery move",
+                        start[0], start[1], x, y)
+        else:
+            violations = self.safe_area.check_segment(start, (x, y))
+            if violations:
+                raise SafeAreaViolation(
+                    f"the path from ({start[0]:.0f}, {start[1]:.0f}) to "
+                    f"({x:.0f}, {y:.0f}) leaves the safe area", violations)
         feed = feed or (self.cfg.motion.draw_feed_mm_min if draw
                         else self.cfg.motion.travel_feed_mm_min)
         px, py = self.writer.map_point((x, y))
@@ -551,6 +707,7 @@ class Machine:
 
     async def set_pen(self, down: bool) -> None:
         pen = self.cfg.servo.pen
+        self._require_servo(pen, "moving the pen")
         if down:
             pos = self.driver.status.xy
             reason = self.safe_area.reason(pos)
@@ -558,16 +715,105 @@ class Machine:
                 raise SafeAreaViolation(
                     f"refusing to lower the pen at ({pos[0]:.1f}, {pos[1]:.1f}) "
                     f"mm: {reason}")
-        target = pen.down_pos if down else pen.up_pos
+        if pen.is_continuous:
+            # A continuous servo has no positions, so the pen is moved by a
+            # timed burst instead: pulse off neutral, hold, back to neutral.
+            # Refusing here would be pointless -- the whole burst machinery
+            # exists so the ordinary pen path keeps working while the wrong
+            # part is fitted (DECISIONS D-047).
+            await self._pen_burst(down)
+            self.pen_down = down
+            return
+
+        # Last gate before the wire: nothing reaches the servo without passing
+        # the linkage's mechanical range (DECISIONS D-031).
+        target = pen.check_positionable(pen.down_pos if down else pen.up_pos,
+                                        "pen target")
         await self.driver.send_line(
             f"G1 {pen.axis}{target:.2f} F{self.cfg.servo.feed_units_min:.0f}")
         self.pen_down = down
 
+    #: Feed for the edges of a burst. Both edges must be as close to
+    #: instantaneous as the controller allows: the pulse is already off neutral
+    #: while the axis ramps, so a slow edge is time the servo spends turning
+    #: outside the dwell (DECISIONS D-036).
+    BURST_EDGE_FEED = 600000.0
+
+    def _continuous_pen(self):
+        """The dead-reckoned pen servo, created on first use."""
+        from ..core.continuous_servo import ContinuousServo
+        params = self.cfg.servo.pen.continuous_params()
+        if params is None:
+            raise FluidNCError(
+                "the pen servo is a continuous-rotation unit and has not been "
+                "set up yet. The simple way is two hand-tuned bursts: find a "
+                "pulse and a duration that lift the pen, and the same for "
+                "setting it down, then save them (Kalibrierung -> Stift-"
+                "Bursts). Or fit a positional servo and set "
+                "servo.pen.drive_mode: positional.")
+        if getattr(self, "_pen_servo", None) is None or                 self._pen_servo.params != params:
+            self._pen_servo = ContinuousServo(params)
+        return self._pen_servo
+
+    async def _emit_burst(self, offset_us: float, duration_s: float) -> None:
+        """Pulse off neutral, hold, return to neutral."""
+        pen = self.cfg.servo.pen
+        centre = pen.neutral_pos
+        us_per_unit = ((pen.max_pulse_us - pen.min_pulse_us)
+                       / (pen.limit_max - pen.limit_min))
+        offset = centre + offset_us / us_per_unit
+        feed = self.BURST_EDGE_FEED
+        await self.driver.send_line(f"G1 {pen.axis}{offset:.3f} F{feed:.0f}")
+        await self.driver.send_line(f"G4 P{duration_s:.3f}")
+        await self.driver.send_line(f"G1 {pen.axis}{centre:.3f} F{feed:.0f}")
+
+    async def _pen_burst(self, down: bool) -> None:
+        """Move the pen by one timed burst."""
+        from ..core.continuous_servo import ServoTravelExhausted
+        pen = self.cfg.servo.pen
+
+        direct = pen.direct_bursts()
+        if direct is not None:
+            entry = direct["down" if down else "up"]
+            await self._emit_burst(entry["offset_us"], entry["duration_s"])
+            return
+
+        servo = self._continuous_pen()
+        lift = abs(pen.up_pos - pen.down_pos)
+
+        # Down is the referenced direction when the board can act as the stop:
+        # the mechanism defines the position instead of the clock, and the
+        # estimate may legitimately collapse.
+        if down and servo.params.reference_overdrive_deg > 0:
+            # Down is towards the board, which is the physical stop.
+            burst = servo.reference(direction=-1)
+        else:
+            try:
+                burst = servo.move(lift if not down else -lift)
+            except ServoTravelExhausted as exc:
+                raise FluidNCError(str(exc)) from exc
+
+        await self._emit_burst(burst.offset_us, burst.duration_s)
+
+    #: Raised when an operation needs a servo the firmware config does not
+    #: declare. Sending the move anyway earns a bare "error:20 unsupported
+    #: G-code" from the controller, because the axis simply is not there --
+    #: true, but it tells the operator nothing about what to do.
+    @staticmethod
+    def _require_servo(servo, what: str) -> None:
+        if servo.output_pin in ("NO_PIN", ""):
+            raise FluidNCError(
+                f"{what} is not available: the {servo.axis} servo has no output "
+                f"pin, so the firmware config does not declare that axis. "
+                f"Regenerate the config with that servo enabled "
+                f"(wbbot fluidnc-config --servos ...) if the hardware is ready.")
+
     async def set_color(self, index: int) -> None:
+        rev = self.cfg.servo.revolver
+        self._require_servo(rev, "changing colour")
         if self.pen_down:
             await self.set_pen(False)
         pos = self.cfg.revolver_position(index)
-        rev = self.cfg.servo.revolver
         await self.driver.send_line(
             f"G1 {rev.axis}{pos:.2f} F{self.cfg.servo.feed_units_min:.0f}")
         if self.cfg.motion.color_change_dwell_s > 0:
@@ -582,8 +828,16 @@ class Machine:
     def snapshot(self) -> dict:
         """Everything the UI needs in one object."""
         status = self.driver.status
+        # Never report a ready-looking state on a dead link. The two are set
+        # from different places and can disagree for a moment; when they do,
+        # the link is the one that decides.
+        state = self._state
+        if not self.driver.connected and state in (
+                MachineState.IDLE, MachineState.RUNNING, MachineState.PAUSED,
+                MachineState.JOGGING, MachineState.HOMING):
+            state = MachineState.DISCONNECTED
         return {
-            "state": self._state.value,
+            "state": state.value,
             "connected": self.driver.connected,
             "transport": self.transport.description,
             "position": {"x": round(status.x, 2), "y": round(status.y, 2)},

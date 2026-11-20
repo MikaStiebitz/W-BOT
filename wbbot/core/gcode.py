@@ -128,6 +128,10 @@ class GCodeProgram:
         return [d for i, d in enumerate(self.line_durations) if i in keep]
 
 
+#: Feed for the edges of a timed burst, in axis units per minute.
+BURST_EDGE_FEED = 600000.0
+
+
 class GCodeWriter:
     """Turns actions into G-code for one specific machine configuration."""
 
@@ -171,6 +175,35 @@ class GCodeWriter:
         pen_axis = cfg.servo.pen.axis
         rev_axis = cfg.servo.revolver.axis
 
+        # A continuous-rotation servo has no positions, so its pen moves are
+        # timed bursts rather than a single G1. The estimator is per-program:
+        # a job starts from a known pen state and the drift it accumulates
+        # belongs to that job, not to the process.
+        pen_servo = None
+        direct_bursts = None
+        if cfg.servo.pen.is_continuous:
+            direct_bursts = cfg.servo.pen.direct_bursts()
+            if direct_bursts is None:
+                from .continuous_servo import ContinuousServo  # noqa: PLC0415
+                params = cfg.servo.pen.continuous_params()
+                if params is None:
+                    raise GCodeError(
+                        "the pen servo is a continuous-rotation unit and has "
+                        "not been set up. Save two hand-tuned bursts (one to "
+                        "lift the pen, one to set it down), or fit a "
+                        "positional servo and set "
+                        "servo.pen.drive_mode: positional.")
+                pen_servo = ContinuousServo(params)
+        else:
+            # The pen lift has a hard mechanical end. Config load already
+            # refuses out-of-range up/down angles, so this can only fire if
+            # something constructed a config in code -- which is exactly when
+            # a silent G-code file that breaks the linkage would be worst.
+            cfg.servo.pen.check_positionable(cfg.servo.pen.up_pos,
+                                             "servo.pen.up_pos")
+            cfg.servo.pen.check_positionable(cfg.servo.pen.down_pos,
+                                             "servo.pen.down_pos")
+
         if stats is None:
             stats = estimate(actions, cfg, start_position=start_position)
         prog.stats = stats
@@ -181,6 +214,57 @@ class GCodeWriter:
             prog.meta.append(LineMeta(index=len(prog.lines), kind=kind,
                                       stroke_index=stroke_index, target=target))
             prog.lines.append(line)
+
+        def emit_burst_lines(offset_us: float, duration_s: float,
+                             kind: ActionKind, si: int | None) -> None:
+            """Pulse off neutral, hold, return to neutral.
+
+            Both edges run at the axis ceiling: the pulse is already off
+            neutral while the axis ramps, so a slow edge is time the servo
+            spends turning outside the dwell (DECISIONS D-036). And the burst
+            must end at neutral, because neutral is the stop pulse.
+            """
+            pen = cfg.servo.pen
+            centre = pen.neutral_pos
+            us_per_unit = ((pen.max_pulse_us - pen.min_pulse_us)
+                           / (pen.limit_max - pen.limit_min))
+            offset = centre + offset_us / us_per_unit
+            emit(f"G1 {pen_axis}{_fmt(offset, 3)} F{BURST_EDGE_FEED:.0f}",
+                 kind, si)
+            emit(f"G4 P{duration_s:.3f}", kind, si)
+            emit(f"G1 {pen_axis}{_fmt(centre, 3)} F{BURST_EDGE_FEED:.0f}",
+                 kind, si)
+
+        def emit_pen(down: bool, kind: ActionKind, si: int | None) -> None:
+            """One pen move, however this servo has to be driven."""
+            pen = cfg.servo.pen
+            if direct_bursts is not None:
+                entry = direct_bursts["down" if down else "up"]
+                emit_burst_lines(entry["offset_us"], entry["duration_s"],
+                                 kind, si)
+                return
+            if pen_servo is None:
+                value = pen.down_pos if down else pen.up_pos
+                emit(f"G1 {pen_axis}{_fmt(value, 2)} F{servo_feed}", kind, si)
+                return
+
+            from .continuous_servo import (                  # noqa: PLC0415
+                ServoTravelExhausted)
+            lift = abs(pen.up_pos - pen.down_pos)
+            try:
+                # Down is referenced against the board when an overdrive is
+                # configured: the surface defines the position instead of the
+                # clock, so the estimate may legitimately collapse and the
+                # drift cannot accumulate across a whole drawing.
+                if down and pen_servo.params.reference_overdrive_deg > 0:
+                    burst = pen_servo.reference(direction=-1)
+                else:
+                    burst = pen_servo.move(-lift if down else lift)
+            except ServoTravelExhausted as exc:
+                raise GCodeError(
+                    f"the pen servo cannot make this move: {exc}") from exc
+
+            emit_burst_lines(burst.offset_us, burst.duration_s, kind, si)
 
         # -- header --------------------------------------------------------
         # ASCII only: the program travels over a serial link to an ESP32 that
@@ -225,8 +309,7 @@ class GCodeWriter:
         for act in actions:
             si = act.stroke_index
             if act.kind is ActionKind.PEN_UP:
-                emit(f"G1 {pen_axis}{_fmt(cfg.servo.pen.up_pos, 2)} F{servo_feed}",
-                     act.kind, si)
+                emit_pen(False, act.kind, si)
                 last_feed = None
                 pen_is_down = False
             elif act.kind is ActionKind.PEN_DOWN:
@@ -235,8 +318,7 @@ class GCodeWriter:
                         f"refusing to lower the pen at "
                         f"({position[0]:.1f}, {position[1]:.1f}) mm — outside "
                         f"the safe area")
-                emit(f"G1 {pen_axis}{_fmt(cfg.servo.pen.down_pos, 2)} F{servo_feed}",
-                     act.kind, si)
+                emit_pen(True, act.kind, si)
                 last_feed = None
                 pen_is_down = True
             elif act.kind is ActionKind.SET_COLOR:
@@ -273,7 +355,9 @@ class GCodeWriter:
 
         # -- footer ---------------------------------------------------------
         if pen_is_down:
-            emit(f"G1 {pen_axis}{_fmt(cfg.servo.pen.up_pos, 2)} F{servo_feed}",
+            emit(f"G1 {pen_axis}"
+                 f"{_fmt(cfg.servo.pen.neutral_pos if pen_servo is not None else cfg.servo.pen.up_pos, 2)}"
+                 f" F{servo_feed}",
                  ActionKind.PEN_UP)
             prog.warnings.append(
                 "action list ended with the pen down; an explicit lift was appended")

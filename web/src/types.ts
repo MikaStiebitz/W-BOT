@@ -217,3 +217,21 @@ export interface CornerState {
   recorded: number[];
   missing: number[];
 }
+
+/** Measurement state for a continuous-rotation servo driven by the clock.
+ *  `measured` is deliberately absent everywhere: this servo has no feedback,
+ *  so every figure below is an estimate. */
+export interface ServoTiming {
+  pulse_offset_us: number;
+  budget_deg: number;
+  reference_overdrive_deg: number;
+  samples: { direction: number; duration_s: number; measured_deg: number; deg_per_s: number }[];
+  deg_per_s_positive: number | null;
+  deg_per_s_negative: number | null;
+  edge_deg_positive: number | null;
+  edge_deg_negative: number | null;
+  uncertainty: number;
+  complete: boolean;
+  problems: string[];
+  cycles_available: number | null;
+}

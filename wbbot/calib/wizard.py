@@ -73,7 +73,14 @@ class ServoTuner:
             self.revolver = list(self.cfg.servo.revolver.positions)
 
     def clamp_pen(self, value: float) -> float:
-        return float(min(max(value, 0.0), self.cfg.servo.pen.axis_max_travel))
+        """Keep interactive pen tuning inside the linkage's mechanical range.
+
+        Clamping rather than raising is right here specifically because this is
+        a jog control: the operator is holding a key, and stopping at the end
+        of travel is the expected behaviour. The axis range is *not* the limit
+        -- the linkage ends well before it (DECISIONS D-031).
+        """
+        return self.cfg.servo.pen.clamp_angle(value)
 
     def clamp_revolver(self, value: float) -> float:
         return float(min(max(value, 0.0), self.cfg.servo.revolver.axis_max_travel))

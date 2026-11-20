@@ -1,0 +1,13 @@
+slots:
+- index: 0
+  name: schwarz
+  hex: '#111111'
+  enabled: true
+- index: 1
+  name: rot
+  hex: '#d32f2f'
+  enabled: true
+- index: 2
+  name: blau
+  hex: '#1565c0'
+  enabled: true
