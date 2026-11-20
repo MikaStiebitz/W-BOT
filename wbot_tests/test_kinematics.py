@@ -7,7 +7,10 @@ from wbot.kinematics import (FirmwareModel, KinematicsError, Mapping, TrueModel,
 from wbot.servo import ServoLimitError, ServoModel
 
 CFG = load_config()
-PTS = np.array([[10, 10], [750, 500], [1490, 990], [100, 900], [1400, 50], [20, 980]], float)
+_X0, _Y0, _X1, _Y1 = CFG.safe_rect()
+# corners / centre / edges of the configured safe area (the motors sit only 41 mm above the board, so points
+# above it or outside the side margins are not expressible in FluidNC's coordinates - that is the point of safe_rect)
+PTS = np.array([[_X0, _Y0], [750, 500], [_X1, _Y1], [_X0 + 10, _Y1 - 20], [_X1 - 20, _Y0 + 40], [_X0 + 5, _Y1]], float)
 
 
 def test_firmware_roundtrip():
@@ -58,7 +61,7 @@ def test_wrap_term_matters():
 
 def test_path_chord_error_small():
     m = Mapping.from_config(CFG, (750, 500))
-    line = np.array([[10, 10], [1490, 990]], float)
+    line = np.array([[_X0, _Y0], [_X1, _Y1]], float)
     fw = m.path_to_firmware(line, tolerance=0.02)
     dense = np.vstack([a + np.linspace(0, 1, 60)[:, None] * (b - a) for a, b in zip(fw[:-1], fw[1:])])
     phys = m.to_physical(dense)
@@ -76,7 +79,8 @@ def test_belt_scale_error_is_compensated_in_mapping():
 def test_pen_too_close_to_pulley_raises():
     t = TrueModel(CFG.geometry.anchor_left, CFG.geometry.anchor_right, 12.732)
     with pytest.raises(KinematicsError):
-        t.lengths((-100, 1352))
+        ax, ay = CFG.geometry.anchor_left
+        t.lengths((ax + 3.0, ay - 4.0))             # 5 mm from the pulley centre (< pulley radius)
 
 
 def test_servo_model_windows():
@@ -98,3 +102,12 @@ def test_config_roundtrip_and_validation():
     with pytest.raises(Exception):
         deep_update(CFG, {"servos": {"pen": {"up_deg": 120}}})
     assert isinstance(Config.model_validate(CFG.model_dump(mode="json")), Config)
+
+
+def test_default_workspace_is_statically_sound():
+    """The configured safe area keeps the belts steep enough and both belts loaded."""
+    from wbot.workspace import analyze
+    rep = analyze(CFG)
+    assert rep.amp_max <= 5.0, rep
+    assert rep.tension_min_n >= 0.25, rep
+    assert CFG.safe_rect() == (120.0, 10.0, 1380.0, 900.0)

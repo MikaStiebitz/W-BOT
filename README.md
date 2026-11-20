@@ -23,10 +23,10 @@ Ohne Argumente startet die Oberfläche **im Simulator**. Der COM-Port wird nur m
 ## Wie die Genauigkeit zustande kommt
 
 FluidNC rechnet naiv: Riemenlänge = Abstand Scheibenmittelpunkt → Stift. Der echte Riemen läuft
-tangential von der Scheibe und umschlingt sie (bis ≈ 13 mm Fehler auf diesem Board). Die Motoren
+tangential von der Scheibe und umschlingt sie (je nach Position Fehler von über 10 mm, nahe der Oberkante bis ≈ 80 mm). Die Motoren
 sehen nur *Riemenlängen-Änderungen*; deshalb erzwingt `wbot/kinematics.py` genau diese:
 jeder Zielpunkt wird so **vorverzerrt**, dass FluidNCs naive Längenänderung gleich der echten ist
-(Anker (−100|1350) / (1600|1350), 40 Schritte/mm). Lange Linien werden adaptiv unterteilt
+(Anker (47|1041) / (1453|1041) — Motoren oben am Tafelrahmen —, 40 Schritte/mm). Lange Linien werden adaptiv unterteilt
 (Sehnenfehler ≤ 0,02 mm). Im Simulator mit echter Physik weicht die gezeichnete Spur um
 < 0,05 mm von der Sollkontur ab; ohne Vorverzerrung wären es 12–17 mm.
 
@@ -37,6 +37,12 @@ hochladen). Danach in der Oberfläche „Gondel steht jetzt hier“ bestätigen.
 COM-Ports kann das Board resetten (DTR) — dann ist die Referenz neu zu setzen.
 Weicht die angegebene Position zu weit vom Firmware-Nullpunkt ab, lehnt die Software ab und
 erklärt warum (sonst ließen sich Teile des Boards gar nicht anfahren).
+
+**Nutzbare Zeichenfläche:** x 120–1380 mm, y 10–900 mm (`board.margin_*` in `config/wbot.yaml`,
+Begründung und Rechenwerkzeug in `wbot/workspace.py`). Die Motoren sitzen nur 41 mm über der
+Tafel: nahe der Oberkante werden die Riemen flach (Fehlerverstärkung, ab y ≈ 910 ist die
+Vorverzerrung in FluidNC-Koordinaten nicht mehr ausdrückbar), und außerhalb x 120–1380 trägt ein
+Riemen kaum noch Last. In den unteren Ecken trägt der ferne Riemen nur ≈ 0,3 N (Durchhang!).
 
 ## Sicherheit
 

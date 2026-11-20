@@ -57,6 +57,13 @@ def test_matches_live_backup_except_intended_differences():
         "axes.z.motor0.rc_servo.max_pulse_us": (1750, 1744),
         "axes.z.motor0.rc_servo.output_pin": ("gpio.22", "gpio.4"),  # IO22/Probe smears the signal -> SCL
     }
+    # the motors now sit clamped on top of the whiteboard frame: the kinematics anchors (the one thing the
+    # live board was NOT flashed with) are intended differences, derived from the configured geometry
+    fw_l, fw_r = CFG_NO_REV.fw_anchor_left, CFG_NO_REV.fw_anchor_right
+    for key, new_v in (("left_anchor_x", fw_l[0]), ("left_anchor_y", fw_l[1]),
+                       ("right_anchor_x", fw_r[0]), ("right_anchor_y", fw_r[1])):
+        k = f"kinematics.WallPlotter.{key}"
+        intended[k] = (old[k], float(new_v))
     diff = {k: (old.get(k), new.get(k)) for k in old.keys() | new.keys() if old.get(k) != new.get(k)}
     assert diff == intended
 
@@ -65,8 +72,8 @@ def test_core_facts():
     d = _parse(generate_firmware_config(CFG))
     assert list(d["kinematics"]) == ["WallPlotter"]                  # NOT wall_plotter (D-029)
     k = d["kinematics"]["WallPlotter"]
-    assert (k["left_anchor_x"], k["left_anchor_y"]) == (-100.0, 1350.0)
-    assert (k["right_anchor_x"], k["right_anchor_y"]) == (1600.0, 1350.0)
+    assert (k["left_anchor_x"], k["left_anchor_y"]) == (47.0, 1041.0)       # motors on the whiteboard frame
+    assert (k["right_anchor_x"], k["right_anchor_y"]) == (1453.0, 1041.0)
     assert (k["left_axis"], k["right_axis"]) == (0, 1)
     assert d["stepping"]["engine"] == "I2S_STATIC" and d["stepping"]["idle_ms"] == 255   # D-033
     assert d["i2so"] == {"bck_pin": "gpio.16", "data_pin": "gpio.21", "ws_pin": "gpio.17"}
@@ -183,7 +190,7 @@ def test_verify_tolerates_chatter_extras_and_three_decimal_numbers():
     d = _parse(generate_firmware_config(CFG))
     d["axes"]["x"]["homing"]["feed_mm_per_min"] = 100.0              # firmware prints defaults too
     d["axes"]["x"]["steps_per_mm"] = "40.000"
-    d["kinematics"]["WallPlotter"]["left_anchor_x"] = "-100.000"
+    d["kinematics"]["WallPlotter"]["left_anchor_x"] = "47.000"
     text = "[MSG:INFO: something]\r\n" + yaml.safe_dump(d, sort_keys=False).replace("\n", "\r\n") + "ok\r\n"
     assert verify_dump(CFG, text) == []
 
@@ -241,9 +248,12 @@ def test_verify_garbage_dump():
 
 def test_verify_old_live_file_reports_exactly_the_known_gaps():
     issues = verify_dump(CFG_NO_REV, LIVE.read_text(encoding="utf-8"))
+    # the live file was flashed with the OLD anchors (-100/1350, 1600/1350): the new geometry is a known gap, too
     assert _errors(issues) == {"axes.z.max_travel_mm", "axes.z.homing.mpos_mm",
                                "axes.z.motor0.rc_servo.min_pulse_us", "axes.z.motor0.rc_servo.max_pulse_us",
-                               "axes.z.motor0.rc_servo.output_pin"}
+                               "axes.z.motor0.rc_servo.output_pin",
+                               "kinematics.WallPlotter.left_anchor_x", "kinematics.WallPlotter.left_anchor_y",
+                               "kinematics.WallPlotter.right_anchor_x", "kinematics.WallPlotter.right_anchor_y"}
     assert has_errors(issues)
 
 

@@ -9,11 +9,11 @@ import pytest
 from wbot.calibration import (CalibrationError, Measurement, fit_geometry, predicted_positions,
                               suggest_targets)
 from wbot.calibration_api import calibration_apply, calibration_fit, calibration_targets
-from wbot.config import Config, deep_update
+from wbot.config import Config, deep_update, load_config
 from wbot.machine import Machine, MachineError
 from wbot.sim.plant import build_truth
 
-CFG = Config()
+CFG = load_config()                     # the machine as configured (anchors on the frame, per-side margins)
 REF = (0.0, 0.0)                        # reference pair of the default boot position: pen at (0,0), firmware (0,0)
 PERTURB = {"anchor_right_dx": 3.0, "anchor_left_dy": -2.0, "scale_left": 1.004, "scale_right": 0.997}
 
@@ -131,8 +131,10 @@ def test_noise_only_on_nominal_machine_claims_no_improvement():
         assert res.rms_before < 0.6 and not res.improved
         assert res.patch == {} and any("Messgenauigkeit" in w for w in res.warnings)
         assert res.max_before < 2.0                    # sanity: pure noise, nothing systematic
-        assert all(abs(v) < 2.0 for v in (res.params["al_x"] + 100, res.params["al_y"] - 1350,
-                                          res.params["ar_x"] - 1600, res.params["ar_y"] - 1350))
+        assert all(abs(v) < 2.0 for v in (res.params["al_x"] - CFG.geometry.anchor_left[0],
+                                          res.params["al_y"] - CFG.geometry.anchor_left[1],
+                                          res.params["ar_x"] - CFG.geometry.anchor_right[0],
+                                          res.params["ar_y"] - CFG.geometry.anchor_right[1]))
         assert abs(res.params["sl"] - 1.0) < 0.0015 and abs(res.params["sr"] - 1.0) < 0.0015
 
 

@@ -19,6 +19,9 @@ except ImportError:                     # pragma: no cover
 CFG = Config()
 PEN = ServoModel(CFG.servos.pen)
 REV = ServoModel(CFG.servos.revolver)
+# Reported MPos is derived from whole motor steps (1/steps_per_mm belt resolution). Near the firmware origin the
+# belts of the new anchor layout have an amplification of ~1.6 (<= 2 assumed): worst-case position quantisation.
+QUANT = 2.0 * (0.5 / CFG.steps_per_mm) * 2 ** 0.5
 
 
 def host(**kw) -> Host:
@@ -72,7 +75,9 @@ def test_info_gcode_modes_and_dump():
     assert dump[-1] == "ok"
     cfgd = yaml.safe_load("\n".join(dump[:-1]))
     wp = cfgd["kinematics"]["WallPlotter"]
-    assert wp["left_anchor_x"] == -100.0 and wp["right_anchor_y"] == 1350.0 and wp["segment_length"] == 1.0
+    assert wp["left_anchor_x"] == CFG.fw_anchor_left[0] and wp["right_anchor_y"] == CFG.fw_anchor_right[1]
+    assert wp["left_anchor_y"] == CFG.fw_anchor_left[1] and wp["right_anchor_x"] == CFG.fw_anchor_right[0]
+    assert wp["segment_length"] == 1.0
     z = cfgd["axes"]["z"]["motor0"]["rc_servo"]
     assert (z["min_pulse_us"], z["max_pulse_us"]) == (PEN.fw_min_us, PEN.fw_max_us)
     assert cfgd["axes"]["a"]["motor0"]["rc_servo"]["output_pin"] == "gpio.32"
@@ -249,7 +254,7 @@ def test_character_counting_streaming_never_overflows():
     assert replies == ["ok"] * len(pts)
     assert h.emu.rx_overflows == 0 and not [ln for ln in h.lines if "ERR" in ln]
     h.run()
-    assert h.status()["MPos"][0] == pytest.approx(158.0, abs=0.02)
+    assert h.status()["MPos"][0] == pytest.approx(158.0, abs=QUANT)
 
 
 # --------------------------------------------------------------------------------------- realtime commands
@@ -352,7 +357,7 @@ def test_jog_and_jog_cancel():
     assert 5 < x < 25
     assert h.cmd("$J=G91 X10 F600") == ["ok"]                     # relative to where it really stopped
     h.run()
-    assert h.status()["MPos"][0] == pytest.approx(x + 10, abs=0.03)
+    assert h.status()["MPos"][0] == pytest.approx(x + 10, abs=2 * QUANT)
     h.cmd("G1 X300 F600")
     assert h.cmd("$J=G91 X1 F600") == ["error:8"]                 # $J only when idle
     h.send("\x18")

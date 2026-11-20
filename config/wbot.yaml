@@ -6,10 +6,18 @@ board:
   width_mm: 1500
   height_mm: 1000
   margin_mm: 10
+  # Nutzbare Zeichenflaeche (siehe wbot/workspace.py): Motoren sitzen nur 41 mm ueber der Tafel,
+  # nahe der Oberkante werden die Riemen flach (Fehlerverstaerkung) und in den unteren Ecken
+  # traegt der ferne Riemen kaum Last. 120..1380 x 10..900 mm: Verstaerkung <= 3,3, Riemenkraft >= 0,3 N;
+  # hoeher als ~910 mm laesst sich die noetige Vorverzerrung in FluidNCs Koordinaten nicht mehr ausdruecken.
+  margin_left_mm: 120
+  margin_right_mm: 120
+  margin_bottom_mm: 10
+  margin_top_mm: 100
 
 geometry:
-  anchor_left: [-100, 1350]
-  anchor_right: [1600, 1350]
+  anchor_left: [47, 1041]             # Motoren oben am Whiteboard-Rahmen (41 mm ueber der Tafel)
+  anchor_right: [1453, 1041]
   pulley_pitch_radius_mm: 12.732      # GT2 40T: 40 * 2 mm / (2*pi)
   model: tangent                      # tangent = accurate, naive = no pre-distortion
   pen_offset_mm: [0, 0]
@@ -38,7 +46,7 @@ motion:
   jog_feed_mm_min: 3000
   acceleration_mm_s2: 250
   junction_deviation_mm: 0.05
-  park_position: [750, 950]
+  park_position: [750, 850]
   predistort_tolerance_mm: 0.02
   max_chord_mm: 25
   min_chord_mm: 0.5

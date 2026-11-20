@@ -37,6 +37,13 @@ def test_default_build_inside_safe_rect_and_nonempty(pid):
 
 
 @pytest.mark.parametrize("pid", sorted(REGISTRY))
+def test_defaults_fit_without_clipping(pid, monkeypatch):
+    """The defaults must be designed for the safe rect, not rescued by the last-resort clip."""
+    monkeypatch.setattr("wbot.patterns.clip_to_rect", lambda d, r: d)
+    assert count_outside(build_pattern(CFG, pid), RECT, eps=1e-9) == 0
+
+
+@pytest.mark.parametrize("pid", sorted(REGISTRY))
 def test_param_extremes_stay_inside_safe_rect(pid):
     pat = REGISTRY[pid]
     for pick in ("min", "max"):
@@ -72,7 +79,7 @@ def test_param_validation_german_errors():
 
 def test_circle_accuracy_geometry():
     d = build_pattern(CFG, "circle-accuracy", {"diameter_mm": 400, "axes": False})
-    cx, cy = 750.0, 500.0
+    cx, cy = (RECT[0] + RECT[2]) / 2, (RECT[1] + RECT[3]) / 2          # patterns centre on the safe rect
     circle = max(d.strokes, key=lambda s: len(s.pts))
     r = np.hypot(circle.pts[:, 0] - cx, circle.pts[:, 1] - cy)
     assert np.allclose(r, 200, atol=1e-6)
@@ -83,7 +90,7 @@ def test_crosshair_contains_corners_and_centre():
     d = build_pattern(CFG, "crosshair-points", {"cols": 5, "rows": 3, "arm_mm": 5})
     centres = {(round(float(s.pts[:, 0].mean()), 3), round(float(s.pts[:, 1].mean()), 3)) for s in d.strokes}
     x0, y0, x1, y1 = RECT
-    for c in [(x0 + 5, y0 + 5), (x1 - 5, y1 - 5), (x0 + 5, y1 - 5), (x1 - 5, y0 + 5), (750.0, 500.0)]:
+    for c in [(x0 + 5, y0 + 5), (x1 - 5, y1 - 5), (x0 + 5, y1 - 5), (x1 - 5, y0 + 5), ((x0 + x1) / 2, (y0 + y1) / 2)]:
         assert c in centres
 
 

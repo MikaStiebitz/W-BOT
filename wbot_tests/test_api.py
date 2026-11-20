@@ -118,7 +118,8 @@ def test_gcode_console_is_validated(client):
 
 def test_config_roundtrip_and_firmware_config(client):
     c = client.get("/api/config").json()
-    assert c["geometry"]["anchor_left"] == [-100, 1350]
+    assert c["geometry"]["anchor_left"] == list(load_config().geometry.anchor_left)
+    assert c["geometry"]["anchor_left"] == [47, 1041]               # motors on the whiteboard frame
     assert "WallPlotter" in client.get("/api/firmware-config").text
 
 

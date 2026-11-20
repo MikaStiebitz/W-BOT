@@ -229,7 +229,7 @@ def _diag(cfg, p):
 
 
 @_register("circles", "Konzentrische Kreise", "Kreise um den Mittelpunkt des Zeichenbereichs.",
-           [_P("count", "Anzahl", "int", 5, 1, 20), _P("outer_radius_mm", "Äußerer Radius", "float", 450.0, 10, 490, "mm")])
+           [_P("count", "Anzahl", "int", 5, 1, 20), _P("outer_radius_mm", "Äußerer Radius", "float", 440.0, 10, 490, "mm")])
 def _circles(cfg, p):
     _, _, _, _, cx, cy = _ctx(cfg)
     return [_circle(cx, cy, p["outer_radius_mm"] * (i + 1) / p["count"], p["color"]) for i in range(p["count"])]
@@ -323,9 +323,12 @@ def _ruler(cfg, p):
             a, b = ([v, base], [v, base + k]) if horizontal else ([base, v], [base + k, v])
             pts += [a, b, a]
             if p["labels"] and k == 12.0:
-                txt = _fmt(v)
-                s.extend(text_strokes(txt, p["label_size_mm"], v - 1, base + 14, color=c) if horizontal
-                         else text_strokes(txt, p["label_size_mm"], base + 14, v - p["label_size_mm"] / 2, color=c))
+                txt, h = _fmt(v), p["label_size_mm"]
+                if horizontal:
+                    w, _ = measure(txt, h)
+                    s.extend(text_strokes(txt, h, min(v - 1, hi - w), base + 14, color=c))
+                else:           # keep the label inside the (smaller) safe rect near its top/bottom edge
+                    s.extend(text_strokes(txt, h, base + 14, min(max(v - h / 2, lo), hi - h), color=c))
         pts.append([hi, base] if horizontal else [base, hi])
         s.append(Stroke(pts, c))
 

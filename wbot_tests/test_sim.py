@@ -7,18 +7,21 @@ import time
 import numpy as np
 import pytest
 
-from wbot.config import Config, deep_update
+from wbot.config import Config, deep_update, load_config
 from wbot.fluidnc.link import LinkError
 from wbot.kinematics import Mapping
 from wbot.servo import ServoModel
 from wbot.sim import FluidNCEmulator, make_sim_link
 
 try:                                    # package layout (wbot_tests/__init__.py) or rootdir-less layout
+    from .legacy_geometry import legacy_cfg
     from .sim_helpers import Host, deviation_to_polylines, drawn_points, g1_lines, make_emu, servo_a, servo_z
 except ImportError:                     # pragma: no cover
+    from legacy_geometry import legacy_cfg
     from sim_helpers import Host, deviation_to_polylines, drawn_points, g1_lines, make_emu, servo_a, servo_z
 
 CFG = Config()
+RECT = load_config().safe_rect()      # the pen's usable area on the default machine (120, 10, 1380, 900)
 PEN = ServoModel(CFG.servos.pen)
 REV = ServoModel(CFG.servos.revolver)
 
@@ -178,10 +181,12 @@ def _circle(c, r, n=96):
     return np.stack([c[0] + r * np.cos(t), c[1] + r * np.sin(t)], axis=1)
 
 
+# Shapes stay in the lower/middle board: the emulator quantises belt lengths to whole steps (1/40 mm) and the
+# belts get flat towards the top, so the pen error floor rises there (~0.045 mm at y=850, amplification 2.5).
 SHAPES = {
-    "square": [_square((750, 500), 350)],
+    "square": [_square((750, 450), 300)],
     "circle": [_circle((750, 450), 300)],
-    "diagonal": [np.array([(40.0, 40.0), (1450.0, 950.0)])],
+    "diagonal": [np.array([(RECT[0] + 10.0, RECT[1] + 10.0), (RECT[2] - 10.0, RECT[3] - 10.0)])],
 }
 
 
@@ -202,7 +207,10 @@ def _draw(emu, cfg, polylines, to_fw, feed=1500.0):
 
 
 @pytest.mark.parametrize("shape", list(SHAPES))
-@pytest.mark.parametrize("start", [None, (750.0, 500.0)])
+# None = standard power-up (pen hangs at (0,0) = firmware origin); (300, 200) = a non-default pairing.
+# A reference far from the firmware origin (e.g. board centre) leaves parts of the board unreachable
+# (FluidNC's belt circles no longer intersect, see Mapping.unreachable_points) and is not a valid pairing here.
+@pytest.mark.parametrize("start", [None, (300.0, 200.0)])
 def test_predistortion_is_exact_on_the_true_plant(shape, start):
     cfg = CFG
     emu = make_emu(cfg, physical_start=start)
@@ -221,6 +229,16 @@ def test_predistortion_is_exact_on_the_true_plant(shape, start):
     want = sum(np.linalg.norm(np.diff(p, axis=0), axis=1).sum() for p in pls)
     assert drawn == pytest.approx(want, rel=0.01)
     assert emu.rx_overflows == 0
+
+
+@pytest.mark.parametrize("shape", ["square", "circle"])
+def test_predistortion_is_exact_on_the_legacy_geometry(shape):
+    cfg = legacy_cfg()
+    emu = make_emu(cfg)
+    m = Mapping.from_config(cfg, emu.physical_position(), emu.firmware_position())
+    pls = SHAPES[shape]
+    _draw(emu, cfg, pls, lambda p: m.path_to_firmware(p, 0.01, cfg.motion.max_chord_mm, cfg.motion.min_chord_mm))
+    assert deviation_to_polylines(drawn_points(emu), pls).max() < 0.05
 
 
 @pytest.mark.parametrize("shape", ["square", "diagonal"])
@@ -245,8 +263,10 @@ def test_true_overrides_break_or_validate_calibration():
     # host knows the truth -> exact again
     truth_cfg = deep_update(CFG, {"geometry": {"pulley_pitch_radius_mm": 15.5, "pen_offset_mm": [2.0, -1.5],
                                                "belt_scale_left": 1.002, "belt_scale_right": 0.9985,
-                                               "anchor_right": [1603.0, 1350.0]},
-                                    "firmware": {"anchor_left": [-100.0, 1350.0], "anchor_right": [1600.0, 1350.0]}})
+                                               "anchor_right": [CFG.geometry.anchor_right[0] + 3.0,      # anchor_dx
+                                                                CFG.geometry.anchor_right[1]]},
+                                    "firmware": {"anchor_left": list(CFG.fw_anchor_left),
+                                                 "anchor_right": list(CFG.fw_anchor_right)}})
     emu2 = make_emu(CFG, true_overrides=perturb)
     # reference pen position equals the physical start; model built from the true parameters
     m2 = Mapping.from_config(truth_cfg, emu2.physical_position(), emu2.firmware_position())

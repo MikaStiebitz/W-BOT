@@ -23,13 +23,19 @@ class _Model(BaseModel):
 class Board(_Model):
     width_mm: float = 1500.0
     height_mm: float = 1000.0
-    margin_mm: float = 10.0          # keep the pen this far from the board edge
+    margin_mm: float = 10.0          # keep the pen this far from the board edge ...
+    # ... unless a side has its own margin (belts get flat near the anchor line and one belt
+    # goes slack in the far bottom corners, see wbot/workspace.py)
+    margin_left_mm: float | None = 120.0
+    margin_right_mm: float | None = 120.0
+    margin_bottom_mm: float | None = None
+    margin_top_mm: float | None = 100.0
 
 
 class Geometry(_Model):
     """Physical belt geometry ("truth"). FluidNC knows only the naive part."""
-    anchor_left: XY = (-100.0, 1350.0)    # centre of the left pulley
-    anchor_right: XY = (1600.0, 1350.0)   # centre of the right pulley
+    anchor_left: XY = (47.0, 1041.0)      # centre of the left pulley (motors clamped to the frame)
+    anchor_right: XY = (1453.0, 1041.0)   # centre of the right pulley
     pulley_pitch_radius_mm: float = 12.732  # GT2 40T: 40*2/(2*pi)
     # "tangent": belt leaves the pulley tangentially (+ wrap arc)  -> accurate
     # "naive"  : belt runs to the pulley centre (what FluidNC computes) -> no pre-distortion
@@ -74,7 +80,7 @@ class Motion(_Model):
     jog_feed_mm_min: float = 3000.0
     acceleration_mm_s2: float = 250.0
     junction_deviation_mm: float = 0.05
-    park_position: XY = (750.0, 950.0)
+    park_position: XY = (750.0, 850.0)
     # Pre-distortion: maximum deviation between the true straight line and the
     # chord FluidNC will actually follow between two pre-distorted vertices.
     predistort_tolerance_mm: float = 0.02
@@ -220,8 +226,15 @@ class Config(_Model):
 
     def safe_rect(self) -> tuple[float, float, float, float]:
         """(xmin, ymin, xmax, ymax) the *pen* may reach."""
-        m = self.board.margin_mm
-        return (m, m, self.board.width_mm - m, self.board.height_mm - m)
+        l, b, r, t = self.board_margins()
+        return (l, b, self.board.width_mm - r, self.board.height_mm - t)
+
+    def board_margins(self) -> tuple[float, float, float, float]:
+        """(left, bottom, right, top) margins in mm."""
+        b = self.board
+        pick = lambda v: b.margin_mm if v is None else v      # noqa: E731
+        return (pick(b.margin_left_mm), pick(b.margin_bottom_mm),
+                pick(b.margin_right_mm), pick(b.margin_top_mm))
 
 
 def load_config(path: str | Path | None = None) -> Config:

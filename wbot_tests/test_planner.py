@@ -28,8 +28,8 @@ def D(*strokes):
 
 
 def multi_color_drawing():
-    return D(([[100, 100], [200, 120]], 0), ([[300, 300], [400, 330]], 2), ([[150, 500], [250, 520]], 1),
-             ([[120, 110], [220, 140]], 2), ([[500, 500], [600, 510]], 0), ([[700, 100], [800, 150]], 1))
+    return D(([[250, 100], [350, 120]], 0), ([[450, 300], [550, 330]], 2), ([[300, 500], [400, 520]], 1),
+             ([[270, 110], [370, 140]], 2), ([[650, 500], [750, 510]], 0), ([[850, 100], [950, 150]], 1))
 
 
 def check_servo_order(pl):
@@ -151,7 +151,7 @@ def test_clip_warning_and_strict_mode():
             assert RECT[0] - 1e-6 <= l.phys[0] <= RECT[2] + 1e-6
     with pytest.raises(PlanError):
         plan(d, CFG, m, PlanOptions(clip=False))
-    plan(D(([[10, 10], [1490, 990]], 0)), CFG, m, PlanOptions(clip=False))        # exactly on the edge is fine
+    plan(D(([[RECT[0], RECT[1]], [RECT[2], RECT[3]]], 0)), CFG, m, PlanOptions(clip=False))   # exactly on the edge is fine
 
 
 def test_deterministic_and_line_format():
@@ -191,26 +191,26 @@ def test_dry_run_same_xy_pen_never_down():
 
 def test_start_and_end_pen_up_and_park():
     m = MAPPINGS["centre-ref"]()
-    pl = plan(D(([[100, 100], [200, 100]], 0)), CFG, m)
+    pl = plan(D(([[200, 100], [300, 100]], 0)), CFG, m)
     zlines = [l for l in pl.lines if l.text.startswith("G1 Z")]
     assert zlines[0].text.startswith(f"G1 Z{Z_UP}") and zlines[-1].text.startswith(f"G1 Z{Z_UP}")
     last = pl.lines[-1]
     assert last.kind == "move" and last.phys == pytest.approx(CFG.motion.park_position)
     assert not last.pen_down
-    nopark = plan(D(([[100, 100], [200, 100]], 0)), CFG, m, PlanOptions(park_at_end=False))
+    nopark = plan(D(([[200, 100], [300, 100]], 0)), CFG, m, PlanOptions(park_at_end=False))
     assert nopark.lines[-1].kind != "move"
 
 
 def test_current_slot_skips_first_revolver_move():
     m = MAPPINGS["centre-ref"]()
-    d = D(([[100, 100], [200, 100]], 1))
+    d = D(([[200, 100], [300, 100]], 1))
     assert any(l.kind == "color" for l in plan(d, CFG, m).lines)
     assert not any(l.kind == "color" for l in plan(d, CFG, m, PlanOptions(current_slot=1)).lines)
 
 
 def test_color_map_and_bad_slot():
     m = MAPPINGS["centre-ref"]()
-    d = D(([[100, 100], [200, 100]], 0))
+    d = D(([[200, 100], [300, 100]], 0))
     pl = plan(d, CFG, m, PlanOptions(color_map={0: 2}))
     assert [l.color for l in pl.lines if l.kind == "color"] == [2]
     assert f"A{REV.axis_value(60.0):.3f}" in [l.text.split()[1] for l in pl.lines if l.kind == "color"]
@@ -225,19 +225,19 @@ def test_servo_limit_error_propagates(monkeypatch):
         raise ServoLimitError("x")
     monkeypatch.setattr(ServoModel, "axis_value", boom)
     with pytest.raises(ServoLimitError):
-        plan(D(([[100, 100], [200, 100]], 0)), CFG, m)
+        plan(D(([[200, 100], [300, 100]], 0)), CFG, m)
 
 
 def test_estimated_time_plausible():
     m = MAPPINGS["centre-ref"]()
-    pl = plan(D(([[100, 500], [200, 500]], 0)), CFG, m,
-              PlanOptions(start_phys=(100, 500), park_at_end=False))
+    pl = plan(D(([[200, 500], [300, 500]], 0)), CFG, m,
+              PlanOptions(start_phys=(200, 500), park_at_end=False))
     v, a = CFG.motion.draw_feed_mm_min / 60, CFG.motion.acceleration_mm_s2
     move = 100 / v + v / a                                   # trapezoid: cruise + accel/decel
     dwells = sum(float(l.text.split("P")[1]) for l in pl.lines if l.kind == "dwell")
     assert pl.estimated_s >= move + dwells
     assert pl.estimated_s <= move + dwells + 3.0
-    slow = plan(D(([[100, 500], [200, 500]], 0)), CFG, m, PlanOptions(start_phys=(100, 500), speed_scale=0.5,
+    slow = plan(D(([[200, 500], [300, 500]], 0)), CFG, m, PlanOptions(start_phys=(200, 500), speed_scale=0.5,
                                                                       park_at_end=False))
     assert slow.estimated_s > pl.estimated_s
     assert "F750" in "\n".join(slow.gcode())
@@ -245,8 +245,8 @@ def test_estimated_time_plausible():
 
 def test_corners_slow_the_estimate():
     m = MAPPINGS["centre-ref"]()
-    straight = plan(D(([[100, 500], [500, 500]], 0)), CFG, m, PlanOptions(park_at_end=False))
-    zig = plan(D(([[100, 500], [200, 510], [300, 490], [400, 510], [500, 500]], 0)), CFG, m,
+    straight = plan(D(([[200, 500], [600, 500]], 0)), CFG, m, PlanOptions(park_at_end=False))
+    zig = plan(D(([[200, 500], [300, 510], [400, 490], [500, 510], [600, 500]], 0)), CFG, m,
                PlanOptions(park_at_end=False))
     assert zig.estimated_s > straight.estimated_s
 
@@ -259,7 +259,7 @@ def test_empty_drawing_is_safe():
 
 def test_stats_lengths():
     m = MAPPINGS["centre-ref"]()
-    pl = plan(D(([[100, 100], [200, 100]], 0), ([[300, 100], [300, 200]], 0)), CFG, m, PlanOptions(start_phys=(100, 100)))
+    pl = plan(D(([[200, 100], [300, 100]], 0), ([[400, 100], [400, 200]], 0)), CFG, m, PlanOptions(start_phys=(200, 100)))
     assert pl.stats["strokes"] == 2
     assert pl.stats["draw_mm"] == pytest.approx(200.0, abs=0.1)
     assert pl.stats["travel_mm"] > 100
