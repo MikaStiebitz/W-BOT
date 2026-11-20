@@ -133,7 +133,9 @@ def test_reopen_reboots_firmware_but_not_the_gondola():
 # --------------------------------------------------------------------------------------- trace
 def test_trace_pen_state_and_colour():
     h = host()
-    h.cmd("G1 X30 F6000")                                         # pen sits at 0 deg = down after boot: draws!
+    h.cmd(f"G1 Z{servo_z(CFG, CFG.servos.pen.down_deg):.4f} F6000")   # pen down first (boot position is neutral)
+    h.cmd("G4 P0.3")
+    h.cmd("G1 X30 F6000")
     h.run()
     assert h.emu.trace and all(s.pen_down for s in h.emu.trace)
     h.emu.reset_trace()
@@ -162,9 +164,9 @@ def test_trace_pen_state_and_colour():
 def test_pen_servo_order_matters_in_trace():
     """Moving while the pen is down is visible in the trace (the host must lift first)."""
     h = host()
-    h.cmd(f"G1 Z{servo_z(CFG, 20):.4f} F6000")
+    h.cmd(f"G1 Z{servo_z(CFG, CFG.servos.pen.up_deg):.4f} F6000")
     h.run()
-    h.cmd(f"G1 Z{servo_z(CFG, 0):.4f} F6000")
+    h.cmd(f"G1 Z{servo_z(CFG, CFG.servos.pen.down_deg):.4f} F6000")
     h.cmd("G1 X20 F6000")                                         # no wait: horn lags only a few ms
     h.run()
     assert drawn_points(h.emu).size > 0

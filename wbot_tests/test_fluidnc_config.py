@@ -121,8 +121,8 @@ def test_servo_pulse_windows_equal_servomodel():
     pen, rev = d["axes"]["z"], d["axes"]["a"]
     assert (pen["motor0"]["rc_servo"]["min_pulse_us"], pen["motor0"]["rc_servo"]["max_pulse_us"]) == (1256, 1744)
     assert (pen["homing"]["mpos_mm"], pen["max_travel_mm"]) == (-44.0, 88.0)
-    assert (rev["motor0"]["rc_servo"]["min_pulse_us"], rev["motor0"]["rc_servo"]["max_pulse_us"]) == (1000, 2000)
-    assert (rev["homing"]["mpos_mm"], rev["max_travel_mm"]) == (0.0, 180.0)
+    assert (rev["motor0"]["rc_servo"]["min_pulse_us"], rev["motor0"]["rc_servo"]["max_pulse_us"]) == (1134, 1866)
+    assert (rev["homing"]["mpos_mm"], rev["max_travel_mm"]) == (0.0, 132.0)
     assert (pen["motor0"]["rc_servo"]["output_pin"], rev["motor0"]["rc_servo"]["output_pin"]) == ("gpio.4", "gpio.32")
 
 
@@ -136,7 +136,7 @@ def _fluidnc_pulse(axis: dict, pos: float) -> float:
 
 
 @pytest.mark.parametrize("letter,angles", [("z", [-44, -30, -10, 0, 20, 30, 44]),
-                                           ("a", [-90, -60, 0, 60, 90])])
+                                           ("a", [-66, -60, 0, 60, 66])])
 def test_axis_value_maps_back_to_the_right_pulse(letter, angles):
     d = _parse(generate_firmware_config(CFG))
     spec = dict(servo_axes(CFG))[letter]
@@ -273,7 +273,7 @@ Grbl 3.9 [FluidNC v3.9.9 (wifi) '$' for help]
 [MSG:INFO: Axis X (-2700.000,0.000)]
 [MSG:INFO: Axis Y (-2700.000,0.000)]
 [MSG:INFO: Axis Z (-44.000,44.000)]
-[MSG:INFO: Axis A (0.000,180.000)]
+[MSG:INFO: Axis A (0.000,132.000)]
 [MSG:INFO: Kinematic system: WallPlotter]
 [MSG:INFO: Init Done]
 """
@@ -282,7 +282,7 @@ Grbl 3.9 [FluidNC v3.9.9 (wifi) '$' for help]
 def test_boot_log_good():
     assert check_boot_log(GOOD_LOG, CFG) == []
     assert check_boot_log(GOOD_LOG) == []
-    no_rev = GOOD_LOG.replace("Axis count 4", "Axis count 3").replace("[MSG:INFO: Axis A (0.000,180.000)]\n", "")
+    no_rev = GOOD_LOG.replace("Axis count 4", "Axis count 3").replace("[MSG:INFO: Axis A (0.000,132.000)]\n", "")
     assert check_boot_log(no_rev, CFG_NO_REV) == []
 
 
@@ -311,7 +311,7 @@ def test_boot_log_axis_count_and_ranges():
     assert [i.key for i in wrong_count] == ["axis_count"]
     old_range = check_boot_log(GOOD_LOG.replace("(-44.000,44.000)", "(0.000,180.000)"), CFG)
     assert [i.key for i in old_range] == ["axis_range.Z"]
-    neg = check_boot_log(GOOD_LOG.replace("(0.000,180.000)", "(-180.000,0.000)"), CFG)    # D-030 failure
+    neg = check_boot_log(GOOD_LOG.replace("(0.000,132.000)", "(-132.000,0.000)"), CFG)    # D-030 failure
     assert [i.key for i in neg] == ["axis_range.A"]
     unexpected_a = check_boot_log(GOOD_LOG.replace("Axis count 4", "Axis count 3"), CFG_NO_REV)
     assert {i.key for i in unexpected_a} == {"axis_range.A"}

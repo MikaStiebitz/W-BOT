@@ -123,17 +123,17 @@ class PenServo(ServoSpec):
     max_deg: float = 44.0
     axis_min: float = -44.0
     axis_travel: float = 88.0
-    up_deg: float = 20.0
-    down_deg: float = 0.0
+    up_deg: float = 44.0
+    down_deg: float = -44.0
 
 
 class RevolverServo(ServoSpec):
     axis: Literal["Z", "A"] = "A"
     pin: str = "gpio.32"
-    min_deg: float = -90.0
-    max_deg: float = 90.0
+    min_deg: float = -66.0
+    max_deg: float = 66.0
     axis_min: float = 0.0
-    axis_travel: float = 180.0
+    axis_travel: float = 132.0
     slots_deg: list[float] = Field(default_factory=lambda: [-60.0, 0.0, 60.0])
     enabled: bool = True                   # False -> no A axis in the firmware config
 

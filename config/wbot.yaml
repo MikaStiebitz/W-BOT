@@ -61,8 +61,8 @@ servos:
     max_deg: 44
     axis_min: -44
     axis_travel: 88
-    up_deg: 20
-    down_deg: 0
+    up_deg: 44                        # Gondel V2: Hub nutzt das ganze 88-Grad-Fenster
+    down_deg: -44
     settle_s: 0.30
     speed_deg_s: 500
   revolver:                           # Servo A, A axis, IO32, 3 colours
@@ -71,10 +71,10 @@ servos:
     enabled: true
     center_us: 1500
     us_per_deg: 5.555556
-    min_deg: -90
-    max_deg: 90
-    axis_min: 0
-    axis_travel: 180
+    min_deg: -66                      # Gondel V2: Revolver-Fenster +-66 deg (1134..1866 us)
+    max_deg: 66
+    axis_min: 0                       # Achse 0 = -66 deg (Boot-Position liegt im Fenster)
+    axis_travel: 132
     slots_deg: [-60, 0, 60]
     settle_s: 0.30
     speed_deg_s: 500

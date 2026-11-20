@@ -61,8 +61,8 @@ def test_boot_state_firmware_position_and_servos():
     assert emu.physical_position() == (750.0, 500.0)
     ang = emu.servo_angles()
     assert ang["pen"] == pytest.approx(0.0, abs=1e-6)                       # Z axis 0 = centre = 0 deg
-    assert ang["revolver"] == pytest.approx(REV.min_deg, abs=1e-6)         # A axis 0 = 1000 us = -90 deg
-    assert emu.plant.pen_down(ang["pen"])                                   # down_deg is 0: pen touches at boot!
+    assert ang["revolver"] == pytest.approx(REV.min_deg, abs=1e-6)         # A axis 0 = fw_min_us = min_deg
+    assert not emu.plant.pen_down(ang["pen"])                               # centre is equidistant from up/down: counted as lifted
 
 
 def test_info_gcode_modes_and_dump():

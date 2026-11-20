@@ -188,7 +188,8 @@ class Plant:
 
     def pen_down(self, angle_deg: float) -> bool:
         s = self.cfg.servos.pen
-        return abs(angle_deg - s.down_deg) < abs(angle_deg - s.up_deg)
+        # strictly closer to down; the neutral centre (power-up, equidistant) counts as lifted
+        return abs(angle_deg - s.down_deg) < abs(angle_deg - s.up_deg) - 1e-9
 
     def color_slot(self, angle_deg: float) -> int:
         if not self._slots:

@@ -51,8 +51,8 @@ Riemen kaum noch Last. In den unteren Ecken trägt der ferne Riemen nur ≈ 0,3 
 * Stift-Servo vorerst ±44° (Pulsfenster 1256–1744 µs = Hard-Limit in der Firmware, am Board bewiesen; mehr erst nach Freigabe wegen mechanischem Anschlag).
   MG90S: 1000–2000 µs = 180°.
 * Reihenfolge immer: Stift heben → warten → Revolver drehen → warten → Stift senken.
-* Nach dem Einschalten steht Z auf 0° (Stift „unten“, Revolver bei −90°): die erste Fahrt hebt den
-  Stift automatisch.
+* Nach dem Einschalten steht Z auf 0° (Mitte, weder oben noch unten) und der Revolver auf −66° (Fensterende): die erste Fahrt hebt den
+  Stift automatisch. Stift oben +44°, unten −44°; Revolver-Fenster ±66°, Slots −60/0/+60°.
 * Not-Halt: Leertaste oder roter Button. Verbindungsverlust während einer Fahrt = Not-Halt.
 * Keine Endschalter, kein Homing: der erlaubte Bereich wird nur im Host erzwungen.
 
