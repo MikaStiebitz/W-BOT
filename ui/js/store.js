@@ -59,6 +59,7 @@ export const store = createStore({
   calib: null,          // Kalibrier-Overlay {targets, measured, hot, result, rowIdx}
   camera: null,         // GET /api/camera (Quelle, Geometrie, Abdeckung)
   camTrack: null,       // WS "camera": Gondel-Marker {t, seen, soll, pen, dev_mm}
+  presence: null,       // WS "presence": person at the board {present, outline, skeleton, ...}
   autocal: null,        // WS "autocal" / GET /api/camera/autocal
   camFrame: 0,          // Zähler: neues Kamerabild für die Brettansicht
   target: null,         // angeklickter Brettpunkt {x,y,sx,sy}

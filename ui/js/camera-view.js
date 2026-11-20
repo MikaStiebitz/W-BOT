@@ -89,6 +89,15 @@ export function mountCameraView(root) {
         ctx.beginPath(); ctx.moveTo(x - 14, y); ctx.lineTo(x + 14, y); ctx.moveTo(x, y - 14); ctx.lineTo(x, y + 14); ctx.stroke();
       }
     }
+    const pr = store.get('presence');
+    if (pr?.outline && Date.now() / 1000 - pr.t < 2) {          // Person: Umriss und Skelett
+      ctx.fillStyle = pr.present ? 'rgba(255,80,160,.18)' : 'rgba(255,255,255,.08)';
+      ctx.strokeStyle = '#ff50a0'; ctx.lineWidth = 2; path(pr.outline, true); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = '#ffe14d'; ctx.lineWidth = 2.5; ctx.beginPath();
+      for (const [a, b, c, d] of pr.skeleton ?? []) { ctx.moveTo(a * k(), b * k()); ctx.lineTo(c * k(), d * k()); }
+      ctx.stroke();
+      if (pr.present && pr.bbox) { ctx.font = '600 13px system-ui'; ctx.fillStyle = '#ff50a0'; ctx.fillText(pr.guard === 'protect' ? 'Person: machine waits' : 'Person', pr.bbox[0] * k(), pr.bbox[1] * k() - 6); }
+    }
     const tr = store.get('camTrack');
     if (tr?.corners && Date.now() / 1000 - tr.t < 3) {
       ctx.strokeStyle = '#1f9bff'; ctx.lineWidth = 2; path(tr.corners, true); ctx.stroke();
@@ -147,7 +156,7 @@ export function mountCameraView(root) {
   const end = () => { if (drag >= 0) { drag = -1; edit?.onChange?.(edit.points); invalidate(); } };
   canvas.addEventListener('pointerup', end); canvas.addEventListener('pointercancel', end);
 
-  store.on(['camera', 'camTrack', 'preview', 'autocal', 'state'], invalidate);
+  store.on(['camera', 'camTrack', 'preview', 'autocal', 'state', 'presence'], invalidate);
   layout();
   return {
     start: () => loop.start(), stop: () => loop.stop(),

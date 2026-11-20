@@ -37,7 +37,7 @@
 */
 import { ApiError } from './util.js';
 import { store } from './store.js';
-import { toast } from './ui.js';
+import { toast, confirmDialog } from './ui.js';
 
 const NET_MSG = 'Keine Verbindung zum Server. Läuft die W-BOT-Software noch?';
 
@@ -107,7 +107,16 @@ export const api = {
   gcode: (line) => post('/gcode', { line }),
   patterns: (o) => get('/patterns', o),
   preview: (body, o) => request('POST', '/preview', body, o),
-  startJob: (body) => post('/jobs', body),
+  startJob: async (body) => {
+    try { return await post('/jobs', body, { quiet: true }); }
+    catch (e) {
+      if (e.code === 'person_present') {          // camera guard: someone stands at the board
+        const ok = await confirmDialog({ title: 'Someone is at the board', text: 'The job does not start while a person stands in front of the board. Start it automatically once the board has been free for 3 seconds?', ok: 'Start when free' });
+        if (ok) { await request('POST', '/camera/queue-job', body); toast('The job waits until the board is free.', 'ok'); return store.get('job'); }
+      } else toast(e.message, 'error');
+      throw e;
+    }
+  },
   job: (o) => get('/job', o),
   svg: (file) => { const f = new FormData(); f.append('file', file); return request('POST', '/svg', undefined, { form: f }); },
   config: (o) => get('/config', o),

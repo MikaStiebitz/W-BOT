@@ -10,6 +10,7 @@ import { mountServo } from './panels/servo.js';
 import { mountPatterns } from './panels/patterns.js';
 import { mountCalibration } from './panels/calibration.js';
 import { mountCamera } from './panels/camera.js';
+import { refreshCamera } from './camera.js';
 import { mountSimulator } from './panels/simulator.js';
 import { mountConsole } from './panels/console.js';
 import { mountSettings } from './panels/settings.js';
@@ -100,6 +101,8 @@ function onMessage(msg) {
     case 'job': store.set({ job: msg.data }); break;
     case 'camera': store.set({ camTrack: msg.data }); break;
     case 'autocal': store.set({ autocal: msg.data }); break;
+    case 'presence': store.set({ presence: msg.data }); break;
+    case 'camera_watch': refreshCamera(); break;
     case 'trace': {
       const d = msg.data || {};
       if (d.clear) { store.get('trace').length = 0; store.touch('trace'); }

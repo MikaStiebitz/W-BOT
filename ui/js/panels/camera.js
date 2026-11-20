@@ -9,6 +9,7 @@ import { mountCameraView } from '../camera-view.js';
 import { refreshCamera, toImage } from '../camera.js';
 import { mountCameraMore } from './camera-more.js';
 import { mountAnchors } from './camera-anchors.js';
+import { mountPeople } from './camera-people.js';
 
 const sect = (title, ...kids) => h('div', { class: 'sect' }, h('div', { class: 'sect-h' }, h('h2', null, title)), ...kids);
 const p = (text) => h('p', { class: 'muted', style: { fontSize: '14px' } }, text);
@@ -143,6 +144,7 @@ export function mountCamera(root) {
   );
   mountAnchors(root, sect, p, view);
   mountCameraMore(root, sect, p);
+  mountPeople(root, sect, p);
   store.on(['camera', 'tab'], paint, { immediate: true });
   setInterval(() => { if (store.get('tab') === 'kamera' && store.get('camera')?.source) refreshCamera(); }, 3000);
 }
