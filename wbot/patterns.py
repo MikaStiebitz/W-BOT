@@ -229,7 +229,7 @@ def _diag(cfg, p):
 
 
 @_register("circles", "Konzentrische Kreise", "Kreise um den Mittelpunkt des Zeichenbereichs.",
-           [_P("count", "Anzahl", "int", 5, 1, 20), _P("outer_radius_mm", "Äußerer Radius", "float", 440.0, 10, 490, "mm")])
+           [_P("count", "Anzahl", "int", 5, 1, 20), _P("outer_radius_mm", "Äußerer Radius", "float", 360.0, 10, 490, "mm")])
 def _circles(cfg, p):
     _, _, _, _, cx, cy = _ctx(cfg)
     return [_circle(cx, cy, p["outer_radius_mm"] * (i + 1) / p["count"], p["color"]) for i in range(p["count"])]
@@ -258,7 +258,7 @@ def _circle_acc(cfg, p):
 
 
 @_register("spiral", "Spirale", "Archimedische Spirale. Prüft glatte Kurven und gleichmäßigen Vorschub.",
-           [_P("turns", "Windungen", "float", 6.0, 1, 30), _P("outer_radius_mm", "Äußerer Radius", "float", 400.0, 10, 490, "mm"),
+           [_P("turns", "Windungen", "float", 6.0, 1, 30), _P("outer_radius_mm", "Äußerer Radius", "float", 360.0, 10, 490, "mm"),
             _P("inner_radius_mm", "Innerer Radius", "float", 5.0, 0, 200, "mm")])
 def _spiral(cfg, p):
     _, _, _, _, cx, cy = _ctx(cfg)

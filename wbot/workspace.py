@@ -12,35 +12,60 @@ from dataclasses import dataclass
 import numpy as np
 
 from .config import Config
-from .kinematics import TrueModel
+from .kinematics import KinematicsError, TrueModel, true_model_from_config
 
 G = 9.81
-GONDOLA_KG = 0.36
 
 
 def _model(cfg: Config) -> TrueModel:
-    g = cfg.geometry
-    return TrueModel(g.anchor_left, g.anchor_right, g.pulley_pitch_radius_mm, g.pen_offset_mm)
+    """Statics use the tilt-free gondola (attach points rigidly offset from the pen): consistent with the
+    belt directions below, and the tilt only moves the attach points by a few mm."""
+    return true_model_from_config(cfg, tilt=False, radius=cfg.geometry.pulley_pitch_radius_mm)
 
 
 def amplification(cfg: Config, pts) -> np.ndarray:
     """Largest singular value of J^-1: mm of pen error per mm of belt-length error."""
     p = np.asarray(pts, float).reshape(-1, 2)
-    _, jac = _model(cfg).lengths_and_jac(p)
-    return np.array([np.linalg.norm(np.linalg.inv(m), 2) for m in jac])
+    model = _model(cfg)
+
+    def one(q) -> float:
+        try:
+            _, jac = model.lengths_and_jac(q.reshape(1, 2))
+            return float(np.linalg.norm(np.linalg.inv(jac[0]), 2))
+        except (KinematicsError, np.linalg.LinAlgError):
+            return float("inf")                      # unreachable / singular: unusable
+
+    try:
+        _, jac = model.lengths_and_jac(p)
+        return np.array([np.linalg.norm(np.linalg.inv(m), 2) for m in jac])
+    except (KinematicsError, np.linalg.LinAlgError):
+        return np.array([one(q) for q in p])
 
 
-def tensions(cfg: Config, pts, mass_kg: float = GONDOLA_KG) -> np.ndarray:
-    """(N,2) belt tensions in N (left, right) of the hanging gondola (straight belts).
+def tensions(cfg: Config, pts, mass_kg: float | None = None) -> np.ndarray:
+    """(N,2) belt tensions in N (left, right) of the hanging gondola. The belt lines of action run from
+    the two attach points tangentially to the pulleys. ``mass_kg`` default: ``geometry.gondola_mass_kg``.
     A negative value means that belt would have to push, i.e. the pen is outside the span."""
     p = np.asarray(pts, float).reshape(-1, 2)
-    al, ar = np.asarray(cfg.geometry.anchor_left), np.asarray(cfg.geometry.anchor_right)
-    out = np.empty((len(p), 2))
-    for i, q in enumerate(p):
-        ul, ur = al - q, ar - q
-        ul, ur = ul / np.linalg.norm(ul), ur / np.linalg.norm(ur)
-        out[i] = np.linalg.solve(np.array([[ul[0], ur[0]], [ul[1], ur[1]]]), [0.0, mass_kg * G])
-    return out
+    m = cfg.geometry.gondola_mass_kg if mass_kg is None else mass_kg
+    model = _model(cfg)
+
+    def solve(q: np.ndarray) -> np.ndarray:
+        d = model.belt_dirs(q)                                     # (N,2,2): [left, right] x (dx, dy)
+        a = np.stack([d[:, :, 0], d[:, :, 1]], axis=1)             # rows: x, y ; columns: left, right
+        rhs = np.tile(np.array([0.0, m * G]), (len(q), 1))
+        return np.linalg.solve(a, rhs[..., None])[..., 0]
+
+    try:
+        return solve(p)
+    except (KinematicsError, np.linalg.LinAlgError):
+        out = np.full((len(p), 2), -np.inf)                         # unreachable: no valid tension
+        for i, q in enumerate(p):
+            try:
+                out[i] = solve(q.reshape(1, 2))[0]
+            except (KinematicsError, np.linalg.LinAlgError):
+                pass
+        return out
 
 
 @dataclass(frozen=True)

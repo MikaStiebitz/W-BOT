@@ -126,11 +126,11 @@ def test_config_roundtrip_and_firmware_config(client):
 def test_shifted_boot_position_is_equally_accurate():
     """Hanging the gondola at the park position at power-up works just as well."""
     from wbot.config import deep_update
-    cfg = deep_update(load_config(), {"firmware": {"boot_physical": [750, 950]}})
+    cfg = deep_update(load_config(), {"firmware": {"boot_physical": [750, 700]}})
     m = Machine(cfg)
     with TestClient(create_app(m, serve_ui=False)) as c:
         connect(c)
-        assert c.post("/api/reference", json={"x": 750, "y": 950}).status_code == 200
+        assert c.post("/api/reference", json={"x": 750, "y": 700}).status_code == 200
         c.post("/api/jobs", json={"pattern": {"id": "square-frame", "params": {}}})
         assert wait_job(c)["state"] == "done"
         assert c.get("/api/simulator").json()["job_error"]["max_mm"] < 0.1

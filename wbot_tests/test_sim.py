@@ -184,10 +184,11 @@ def _circle(c, r, n=96):
 
 
 # Shapes stay in the lower/middle board: the emulator quantises belt lengths to whole steps (1/40 mm) and the
-# belts get flat towards the top, so the pen error floor rises there (~0.045 mm at y=850, amplification 2.5).
+# belts get flat towards the top (gondola V2: attach points 176 mm above the pen, usable area ends at y=750), so the
+# pen error floor rises there (~0.05 mm at y=700, amplification 2.9).
 SHAPES = {
-    "square": [_square((750, 450), 300)],
-    "circle": [_circle((750, 450), 300)],
+    "square": [_square((750, 350), 300)],
+    "circle": [_circle((750, 350), 300)],
     "diagonal": [np.array([(RECT[0] + 10.0, RECT[1] + 10.0), (RECT[2] - 10.0, RECT[3] - 10.0)])],
 }
 
@@ -225,7 +226,7 @@ def test_predistortion_is_exact_on_the_true_plant(shape, start):
     pts = drawn_points(emu)
     assert len(pts) > 20
     dev = deviation_to_polylines(pts, pls)
-    assert dev.max() < 0.05, f"{shape}: max deviation {dev.max():.4f} mm"
+    assert dev.max() < 0.06, f"{shape}: max deviation {dev.max():.4f} mm"      # step quantisation floor ~0.05 (V2 gondola)
     # the whole stroke was really drawn
     drawn = sum(np.hypot(s.x1 - s.x0, s.y1 - s.y0) for s in emu.trace if s.pen_down)
     want = sum(np.linalg.norm(np.diff(p, axis=0), axis=1).sum() for p in pls)

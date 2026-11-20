@@ -65,6 +65,8 @@ def validate_gcode(lines: list[str], cfg: Config, mapping: Mapping | None, *,
     xmin, ymin, xmax, ymax = cfg.safe_rect()
     absolute = True
     pos_xy: list[float] | None = None   # last absolute XY target (modal)
+    pen_moved = False                   # a Z move happened inside this batch ...
+    dwell_s = 0.0                       # ... and this much G4 dwell followed it
     for i, raw in enumerate(lines):
         text = raw.strip()
         if not text or text.startswith(";"):
@@ -84,6 +86,8 @@ def validate_gcode(lines: list[str], cfg: Config, mapping: Mapping | None, *,
         has_xy = "X" in w or "Y" in w
         has_z = "Z" in w
         has_a = "A" in w
+        if w.get("G") == 4 and "P" in w:
+            dwell_s += w["P"]
         if (has_xy or has_z) and has_a:
             problems.append(Problem(i, raw, "Revolver und Bewegung/Stift in derselben Zeile"))
         if has_z:
@@ -94,7 +98,10 @@ def validate_gcode(lines: list[str], cfg: Config, mapping: Mapping | None, *,
             except Exception as exc:  # noqa: BLE001
                 problems.append(Problem(i, raw, f"Stift-Wert ungültig: {exc}"))
             z_axis = w["Z"] if absolute else (z_axis or 0.0) + w["Z"]
+            pen_moved, dwell_s = True, 0.0
         if has_a:
+            if pen_moved and dwell_s + 1e-9 < cfg.servos.pen.settle_s:
+                problems.append(Problem(i, raw, "Revolver dreht zu früh nach dem Heben: erst warten, bis der Stift oben ist"))
             if pen_state_after(z_axis, cfg) != "up":
                 problems.append(Problem(i, raw, "Revolver darf nur drehen, wenn der Stift sicher oben ist"))
             a_ang = rev.angle_for_axis(w["A"])

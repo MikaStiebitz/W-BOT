@@ -2,7 +2,7 @@
 
 The emulator (what the FluidNC firmware does) only knows *motor* belt lengths.
 The plant turns those into where the pen really is, using ``TrueModel`` (tangent +
-wrap). ``true_overrides`` perturbs the truth (anchor offsets, pulley radius, belt
+wrap, belts attached at two points of the tilting gondola, ``wbot/gondola.py``). ``true_overrides`` perturbs the truth (anchor offsets, pulley radius, belt
 scales, pen offset) so tests can prove calibration works - or fails.
 
 Motor belt length -> true belt length::
@@ -23,7 +23,8 @@ from typing import Mapping, Sequence
 import numpy as np
 
 from ..config import Config
-from ..kinematics import KinematicsError, TrueModel
+from .. import gondola
+from ..kinematics import KinematicsError, TrueModel, true_model_from_config
 from ..servo import ServoModel
 
 log = logging.getLogger("wbot.sim")
@@ -52,6 +53,7 @@ _OVERRIDE_KEYS = {
     "anchor_dx", "anchor_dy",                       # alias: shift of the RIGHT anchor (span / height error)
     "radius", "scale_left", "scale_right",
     "pen_dx", "pen_dy", "pen_offset",
+    "attach_half_spacing", "attach_height", "com_height", "com_x", "tilt",   # gondola V2 (rigid body on two belts)
 }
 
 
@@ -68,13 +70,14 @@ def build_truth(cfg: Config, overrides: Mapping[str, object] | None) -> tuple[Tr
     al[1] += float(ov.get("anchor_left_dy", 0.0))
     ar[0] += float(ov.get("anchor_right_dx", 0.0)) + float(ov.get("anchor_dx", 0.0))
     ar[1] += float(ov.get("anchor_right_dy", 0.0)) + float(ov.get("anchor_dy", 0.0))
-    r = 0.0 if g.model == "naive" else g.pulley_pitch_radius_mm
-    r = float(ov.get("radius", r))
     pen = list(ov.get("pen_offset", g.pen_offset_mm))
     pen[0] += float(ov.get("pen_dx", 0.0))
     pen[1] += float(ov.get("pen_dy", 0.0))
     scale = (float(ov.get("scale_left", g.belt_scale_left)), float(ov.get("scale_right", g.belt_scale_right)))
-    return TrueModel((al[0], al[1]), (ar[0], ar[1]), r, (pen[0], pen[1])), scale
+    gond = {k: ov[k] for k in ("attach_half_spacing", "attach_height", "com_height", "com_x", "tilt") if k in ov}
+    truth = true_model_from_config(cfg, anchor_left=(al[0], al[1]), anchor_right=(ar[0], ar[1]),
+                                   radius=ov.get("radius"), pen_offset=(pen[0], pen[1]), **gond)
+    return truth, scale
 
 
 class Horn:
@@ -136,6 +139,7 @@ class Plant:
             self._lt0 = np.asarray(self.truth.lengths(np.asarray(physical, float)), float)
             self._ml0 = np.asarray(motor_L0, float)
             self.pos: XY = (float(physical[0]), float(physical[1]))
+            self._th = float(self.truth.tilt_angle(np.asarray(physical, float)))   # warm start of the tilt solve
             self._last_L: tuple | None = None
 
     # --- model -------------------------------------------------------------
@@ -151,13 +155,16 @@ class Plant:
     def _solve(self, ll: float, lr: float, seed: XY) -> XY:
         """Scalar Newton solve of ``TrueModel`` (same maths, ~20x faster than the numpy version)."""
         t = self.truth
+        if t.has_tilt:                                        # rigid gondola: (x, y, theta), warm-started
+            px, py, self._th = gondola.solve_scalar(t, ll, lr, seed[0], seed[1], self._th)
+            return px, py
         r = t.pulley_r
         alx, aly = t.anchor_left
         arx, ary = t.anchor_right
-        ox, oy = t.pen_offset
-        gx, gy = seed[0] - ox, seed[1] - oy
+        (elx, ely), (erx, ery) = t.e_left, t.e_right          # attach points relative to the pen
+        px, py = seed[0], seed[1]
         for _ in range(40):
-            vx, vy = gx - alx, gy - aly                       # left pulley
+            vx, vy = px + elx - alx, py + ely - aly           # left pulley
             d2 = vx * vx + vy * vy
             d = math.sqrt(d2)
             if d <= r * 1.001:
@@ -165,7 +172,7 @@ class Plant:
             root = math.sqrt(d2 - r * r)
             l1 = root + r * (math.pi - math.atan2(vy, vx) - math.acos(r / d))
             a1x, a1y = (root / d) * (vx / d) + r * vy / d2, (root / d) * (vy / d) - r * vx / d2
-            wx, wy = -(gx - arx), gy - ary                    # right pulley = mirror image
+            wx, wy = -(px + erx - arx), py + ery - ary        # right pulley = mirror image
             e2 = wx * wx + wy * wy
             e = math.sqrt(e2)
             if e <= r * 1.001:
@@ -175,7 +182,7 @@ class Plant:
             a2x, a2y = -((root2 / e) * (wx / e) + r * wy / e2), (root2 / e) * (wy / e) - r * wx / e2
             r1, r2 = l1 - ll, l2 - lr
             if abs(r1) < 1e-9 and abs(r2) < 1e-9:
-                return gx + ox, gy + oy
+                return px, py
             det = a1x * a2y - a1y * a2x
             if abs(det) < 1e-12:
                 raise KinematicsError("singular belt geometry")
@@ -183,7 +190,7 @@ class Plant:
             n = math.hypot(dx, dy)
             if n > 50.0:
                 dx, dy = dx * 50.0 / n, dy * 50.0 / n
-            gx, gy = gx - dx, gy - dy
+            px, py = px - dx, py - dy
         raise KinematicsError("true-model forward kinematics did not converge")
 
     def pen_down(self, angle_deg: float) -> bool:

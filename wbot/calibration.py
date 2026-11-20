@@ -17,6 +17,8 @@ Identifiability (honest limits):
 * ``reference`` (the believed reference was off) shifts the whole drawing rigidly; it competes with
   the anchors, so it is not part of the default set.
 * ``radius`` correlates with the belt scales; use it only with many, well spread points.
+* ``com_height`` / ``com_x`` (gondola V2 centre of mass, drives the tilt) are optional groups, see the
+  gondola tests for how well crosses identify them.
 * Points must be spread over the board; the Jacobian's condition number is reported and checked.
 
 Targets: ``suggest_targets`` gives the grid; the ``crosshair-points`` pattern with
@@ -33,7 +35,7 @@ import numpy as np
 from scipy.optimize import least_squares
 
 from .config import Config, deep_update
-from .kinematics import KinematicsError, Mapping, TrueModel
+from .kinematics import KinematicsError, Mapping, true_model_from_config
 
 log = logging.getLogger(__name__)
 
@@ -74,18 +76,21 @@ _GROUPS: dict[str, tuple[str, ...]] = {
     "anchor_left": ("al_x", "al_y"), "anchor_right": ("ar_x", "ar_y"),
     "scale": ("sl", "sr"), "scale_left": ("sl",), "scale_right": ("sr",),
     "pen_offset": ("pen_x", "pen_y"), "radius": ("r",), "reference": ("ref_x", "ref_y"),
+    "com_height": ("hc",), "com_x": ("cx",),          # gondola V2 centre of mass (tilt); see module docstring
 }
 DEFAULT_FREE = ("anchor_left", "anchor_right", "scale")
 _LABEL = {"al_x": "Anker links x", "al_y": "Anker links y", "ar_x": "Anker rechts x", "ar_y": "Anker rechts y",
           "sl": "Maßstab links", "sr": "Maßstab rechts", "pen_x": "Stiftversatz x", "pen_y": "Stiftversatz y",
-          "r": "Riemenscheiben-Radius", "ref_x": "Referenz x", "ref_y": "Referenz y"}
+          "r": "Riemenscheiben-Radius", "ref_x": "Referenz x", "ref_y": "Referenz y",
+          "hc": "Schwerpunkt-Höhe", "cx": "Schwerpunkt x"}
 
 
 def _nominal(cfg: Config) -> dict[str, float]:
     g = cfg.geometry
     return {"al_x": g.anchor_left[0], "al_y": g.anchor_left[1], "ar_x": g.anchor_right[0], "ar_y": g.anchor_right[1],
             "sl": g.belt_scale_left, "sr": g.belt_scale_right, "pen_x": g.pen_offset_mm[0], "pen_y": g.pen_offset_mm[1],
-            "r": 0.0 if g.model == "naive" else g.pulley_pitch_radius_mm, "ref_x": 0.0, "ref_y": 0.0}
+            "r": 0.0 if g.model == "naive" else g.pulley_pitch_radius_mm, "ref_x": 0.0, "ref_y": 0.0,
+            "hc": g.com_height_mm, "cx": g.com_offset_x_mm}
 
 
 def _comp(name: str, nom: dict[str, float]) -> _Comp:
@@ -98,6 +103,10 @@ def _comp(name: str, nom: dict[str, float]) -> _Comp:
         return _Comp(name, "pen", v, v - 20, v + 20, 1.0, 10.0)
     if name == "r":
         return _Comp(name, "radius", v, max(v - 3.0, 0.5), v + 3.0, 1.0, 2.0)
+    if name == "hc":
+        return _Comp(name, "com", v, max(v - 25.0, 1.0), v + 40.0, 1.0, 15.0)
+    if name == "cx":
+        return _Comp(name, "com", v, v - 8.0, v + 8.0, 1.0, 4.0)
     return _Comp(name, "ref", v, v - 10, v + 10, 1.0, 5.0)
 
 
@@ -117,6 +126,10 @@ def _flatten(cfg: Config, tp: MappingT[str, object] | None) -> dict[str, float]:
             p["pen_x"], p["pen_y"] = float(val[0]), float(val[1])
         elif key in ("radius", "pulley_pitch_radius_mm"):
             p["r"] = float(val)
+        elif key in ("com_height", "com_height_mm"):
+            p["hc"] = float(val)
+        elif key in ("com_x", "com_offset_x_mm"):
+            p["cx"] = float(val)
         elif key == "reference_correction":
             p["ref_x"], p["ref_y"] = float(val[0]), float(val[1])
         else:
@@ -128,6 +141,7 @@ class _Setup:
     """The theta-independent part: believed firmware coordinates and their belt-length changes."""
 
     def __init__(self, cfg: Config, reference: XY, ref_fw: XY | None, targets: np.ndarray):
+        self.cfg = cfg
         self.ref = np.asarray(reference, float)
         self.t = np.asarray(targets, float).reshape(-1, 2)
         m0 = Mapping.from_config(cfg, (float(reference[0]), float(reference[1])),
@@ -140,7 +154,9 @@ class _Setup:
 
     def predict(self, p: MappingT[str, float]) -> np.ndarray:
         """Where the pen really lands for the targets under parameters ``p`` (flat dict)."""
-        truth = TrueModel((p["al_x"], p["al_y"]), (p["ar_x"], p["ar_y"]), p["r"], (p["pen_x"], p["pen_y"]))
+        truth = true_model_from_config(self.cfg, anchor_left=(p["al_x"], p["al_y"]), anchor_right=(p["ar_x"], p["ar_y"]),
+                                       radius=p["r"], pen_offset=(p["pen_x"], p["pen_y"]),
+                                       com_height=p["hc"], com_x=p["cx"])
         l0 = truth.lengths(self.ref + (p["ref_x"], p["ref_y"]))
         lt = l0 + self.dl * np.array([p["sl"], p["sr"]])
         return truth.position(lt, seed=self.t)
@@ -413,6 +429,10 @@ def _build_patch(cfg: Config, names: list[str], p: dict[str, float]) -> dict:
         geo["pen_offset_mm"] = [round(float(p["pen_x"]), 3), round(float(p["pen_y"]), 3)]
     if "radius" in names:
         geo["pulley_pitch_radius_mm"] = round(float(p["r"]), 4)
+    if "com_height" in names:
+        geo["com_height_mm"] = round(float(p["hc"]), 3)
+    if "com_x" in names:
+        geo["com_offset_x_mm"] = round(float(p["cx"]), 3)
     if not geo:
         return {}
     return patch

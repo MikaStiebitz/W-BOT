@@ -6,21 +6,28 @@ board:
   width_mm: 1500
   height_mm: 1000
   margin_mm: 10
-  # Nutzbare Zeichenflaeche (siehe wbot/workspace.py): Motoren sitzen nur 41 mm ueber der Tafel,
-  # nahe der Oberkante werden die Riemen flach (Fehlerverstaerkung) und in den unteren Ecken
-  # traegt der ferne Riemen kaum Last. 120..1380 x 10..900 mm: Verstaerkung <= 3,3, Riemenkraft >= 0,3 N;
-  # hoeher als ~910 mm laesst sich die noetige Vorverzerrung in FluidNCs Koordinaten nicht mehr ausdruecken.
+  # Nutzbare Zeichenflaeche (siehe wbot/workspace.py): Motoren sitzen nur 41 mm ueber der Tafel und die Riemen
+  # greifen an der Gondel V2 176 mm UEBER dem Stift an: bei y = 1041 - 176 = 865 liegt der Angriffspunkt auf Hoehe
+  # der Scheibenmitte (Riemen waagerecht, Fehlerverstaerkung -> unendlich, Riemenkraft negativ). Darum endet die
+  # Zeichenflaeche bei y = 750 (Verstaerkung <= 3,9); in den unteren Ecken traegt der ferne Riemen nur ~0,3 N.
   margin_left_mm: 120
   margin_right_mm: 120
   margin_bottom_mm: 10
-  margin_top_mm: 100
+  margin_top_mm: 250
 
 geometry:
   anchor_left: [47, 1041]             # Motoren oben am Whiteboard-Rahmen (41 mm ueber der Tafel)
   anchor_right: [1453, 1041]
   pulley_pitch_radius_mm: 12.732      # GT2 40T: 40 * 2 mm / (2*pi)
   model: tangent                      # tangent = accurate, naive = no pre-distortion
-  pen_offset_mm: [0, 0]
+  # Gondel V2 (starrer Koerper an zwei Riemen, kippt in die statische Gleichgewichtslage, wbot/gondola.py):
+  attach_half_spacing_mm: 8           # Riemenangriff x = -8 (links) / +8 (rechts) zur Stiftachse
+  attach_height_mm: 176               # ... und 176 mm ueber der Stiftspitze
+  com_height_mm: 33.8                 # Schwerpunkt ueber der Stiftspitze (Fusion-Modell, nicht gewogen)
+  com_offset_x_mm: 1.2                # Schwerpunkt rechts der Stiftachse (Fusion-Modell)
+  gondola_tilt: true                  # false = Angriffspunkte starr zum Stift (keine Drehung)
+  gondola_mass_kg: 0.404              # nur fuer die Statik (workspace.py); 0.345 .. 0.465 je nach Fuellung
+  pen_offset_mm: [0, 0]               # kleine Kalibrierkorrektur des Angriffsvektors; [0,0] = exakt nominal
   belt_scale_left: 1.0
   belt_scale_right: 1.0
 
@@ -46,7 +53,7 @@ motion:
   jog_feed_mm_min: 3000
   acceleration_mm_s2: 250
   junction_deviation_mm: 0.05
-  park_position: [750, 850]
+  park_position: [750, 700]
   predistort_tolerance_mm: 0.02
   max_chord_mm: 25
   min_chord_mm: 0.5

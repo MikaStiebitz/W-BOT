@@ -110,4 +110,4 @@ def test_default_workspace_is_statically_sound():
     rep = analyze(CFG)
     assert rep.amp_max <= 5.0, rep
     assert rep.tension_min_n >= 0.25, rep
-    assert CFG.safe_rect() == (120.0, 10.0, 1380.0, 900.0)
+    assert CFG.safe_rect() == (120.0, 10.0, 1380.0, 750.0)

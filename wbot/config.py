@@ -29,7 +29,7 @@ class Board(_Model):
     margin_left_mm: float | None = 120.0
     margin_right_mm: float | None = 120.0
     margin_bottom_mm: float | None = None
-    margin_top_mm: float | None = 100.0
+    margin_top_mm: float | None = 250.0     # gondola V2: belts attach 176 mm above the pen (see wbot/workspace.py)
 
 
 class Geometry(_Model):
@@ -40,7 +40,19 @@ class Geometry(_Model):
     # "tangent": belt leaves the pulley tangentially (+ wrap arc)  -> accurate
     # "naive"  : belt runs to the pulley centre (what FluidNC computes) -> no pre-distortion
     model: Literal["tangent", "naive"] = "tangent"
-    pen_offset_mm: XY = (0.0, 0.0)        # pen tip minus belt attachment point
+    # Gondola V2: the belts leave the gondola at two attach points, x = -s (left belt) and +s (right belt)
+    # relative to the pen axis and h above the pen tip; the rigid gondola tilts into static equilibrium
+    # (wbot/gondola.py). Centre of mass (Fusion model): com_offset_x right of the pen axis, com_height above the
+    # pen tip. Known simplification: the CoM sits ~30 mm farther from the board than the belts (out of plane) - ignored.
+    attach_half_spacing_mm: float = Field(8.0, ge=0.0)
+    attach_height_mm: float = Field(176.0, ge=0.0)
+    com_height_mm: float = 33.8
+    com_offset_x_mm: float = 1.2
+    gondola_tilt: bool = True             # False = attach points keep their position relative to the pen
+    gondola_mass_kg: float = Field(0.404, gt=0.0)   # statics only (wbot/workspace.py); 0.345..0.465 depending on fill
+    # Calibration correction of the attach vector (pen tip minus attach point, as in the old point model):
+    # (0, 0) = exactly the nominal geometry above.
+    pen_offset_mm: XY = (0.0, 0.0)
     belt_scale_left: float = 1.0          # real belt mm per firmware belt mm
     belt_scale_right: float = 1.0
 
@@ -80,7 +92,7 @@ class Motion(_Model):
     jog_feed_mm_min: float = 3000.0
     acceleration_mm_s2: float = 250.0
     junction_deviation_mm: float = 0.05
-    park_position: XY = (750.0, 850.0)
+    park_position: XY = (750.0, 700.0)
     # Pre-distortion: maximum deviation between the true straight line and the
     # chord FluidNC will actually follow between two pre-distorted vertices.
     predistort_tolerance_mm: float = 0.02
@@ -203,6 +215,8 @@ class Config(_Model):
         g = self.geometry
         if not (g.anchor_left[0] < g.anchor_right[0]):
             raise ValueError("anchor_left must be left of anchor_right")
+        if g.gondola_tilt and g.attach_half_spacing_mm > 0 and g.com_height_mm >= g.attach_height_mm:
+            raise ValueError("com_height_mm must be below attach_height_mm (otherwise the gondola is unstable)")
         return self
 
     # --- derived -----------------------------------------------------------

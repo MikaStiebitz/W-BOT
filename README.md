@@ -26,7 +26,11 @@ FluidNC rechnet naiv: Riemenlänge = Abstand Scheibenmittelpunkt → Stift. Der 
 tangential von der Scheibe und umschlingt sie (je nach Position Fehler von über 10 mm, nahe der Oberkante bis ≈ 80 mm). Die Motoren
 sehen nur *Riemenlängen-Änderungen*; deshalb erzwingt `wbot/kinematics.py` genau diese:
 jeder Zielpunkt wird so **vorverzerrt**, dass FluidNCs naive Längenänderung gleich der echten ist
-(Anker (47|1041) / (1453|1041) — Motoren oben am Tafelrahmen —, 40 Schritte/mm). Lange Linien werden adaptiv unterteilt
+(Anker (47|1041) / (1453|1041) — Motoren oben am Tafelrahmen —, 40 Schritte/mm).
+Gondel V2: Die Riemen greifen an zwei Punkten (x = ∓8 mm, 176 mm über dem Stift) an und die Gondel
+kippt als starrer Körper in die statische Gleichgewichtslage (`wbot/gondola.py`; ~2° im Mittel,
+Ignorieren kostet bis ≈ 35 mm). Der Schwerpunkt (`geometry.com_height_mm`, `com_offset_x_mm`) geht
+mit ≈ 1–3 mm Zeichenfehler pro mm Messfehler ein — nachmessen/kalibrieren. Lange Linien werden adaptiv unterteilt
 (Sehnenfehler ≤ 0,02 mm). Im Simulator mit echter Physik weicht die gezeichnete Spur um
 < 0,05 mm von der Sollkontur ab; ohne Vorverzerrung wären es 12–17 mm.
 
@@ -38,11 +42,11 @@ COM-Ports kann das Board resetten (DTR) — dann ist die Referenz neu zu setzen.
 Weicht die angegebene Position zu weit vom Firmware-Nullpunkt ab, lehnt die Software ab und
 erklärt warum (sonst ließen sich Teile des Boards gar nicht anfahren).
 
-**Nutzbare Zeichenfläche:** x 120–1380 mm, y 10–900 mm (`board.margin_*` in `config/wbot.yaml`,
+**Nutzbare Zeichenfläche:** x 120–1380 mm, y 10–750 mm (`board.margin_*` in `config/wbot.yaml`,
 Begründung und Rechenwerkzeug in `wbot/workspace.py`). Die Motoren sitzen nur 41 mm über der
-Tafel: nahe der Oberkante werden die Riemen flach (Fehlerverstärkung, ab y ≈ 910 ist die
-Vorverzerrung in FluidNC-Koordinaten nicht mehr ausdrückbar), und außerhalb x 120–1380 trägt ein
-Riemen kaum noch Last. In den unteren Ecken trägt der ferne Riemen nur ≈ 0,3 N (Durchhang!).
+Tafel und die Riemen greifen an der Gondel V2 176 mm *über* dem Stift an: nahe y ≈ 865 liegt der
+Angriffspunkt auf Höhe der Scheibenmitte (Riemen waagerecht, Fehlerverstärkung → ∞), und außerhalb
+x 120–1380 trägt ein Riemen kaum noch Last. In den unteren Ecken trägt der ferne Riemen nur ≈ 0,3 N (Durchhang!).
 
 ## Sicherheit
 
@@ -72,7 +76,7 @@ Riemen kaum noch Last. In den unteren Ecken trägt der ferne Riemen nur ≈ 0,3 
 | Pfad | Inhalt |
 |---|---|
 | `wbot/config.py`, `config/wbot.yaml` | Konfiguration (pydantic) |
-| `wbot/kinematics.py` | echtes + naives Riemenmodell, Vorverzerrung (`Mapping`) |
+| `wbot/kinematics.py`, `wbot/gondola.py` | echtes + naives Riemenmodell, Vorverzerrung (`Mapping`), Gondel als starrer Körper (Kipp) |
 | `wbot/servo.py` | Winkel ↔ Puls ↔ FluidNC-Achse, Grenzen |
 | `wbot/planner.py`, `drawing.py`, `patterns.py`, `svgimport.py` | Zeichnung → G-Code, Testbilder, SVG |
 | `wbot/fluidnc/` | Protokoll, serieller Link, Streaming-Client (Character-Counting) |
