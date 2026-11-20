@@ -9,14 +9,15 @@ import { connectBody, NEUTRAL } from '../simopts.js';
 
 const PRESETS = [
   ['Keine Fehler', {}],
-  ['Anker 3 mm daneben', { anchor_dx: 3, anchor_dy: -3 }],
-  ['Riemen 0,5 % länger', { scale_left: 1.005, scale_right: 1.005 }],
+  ['Anker rechts 3 mm daneben', { anchor_right_dx: 3 }],
+  ['Riemen links 0,4 % länger', { scale_left: 1.004 }],
   ['Stift 2 mm versetzt', { pen_dx: 2, pen_dy: -2 }],
-  ['Alles zusammen', { anchor_dx: 2, anchor_dy: -2, scale_left: 1.003, scale_right: 0.997, pen_dx: 1, pen_dy: -1 }],
+  ['Alles zusammen', { anchor_left_dy: -2, anchor_right_dx: 3, scale_left: 1.003, scale_right: 0.997, pen_dx: 1, pen_dy: -1 }],
 ];
 
 const FIELDS = [
-  ['anchor_dx', 'Anker-Versatz X', 'mm', 0.1], ['anchor_dy', 'Anker-Versatz Y', 'mm', 0.1],
+  ['anchor_left_dx', 'Anker links X-Versatz', 'mm', 0.1], ['anchor_left_dy', 'Anker links Y-Versatz', 'mm', 0.1],
+  ['anchor_right_dx', 'Anker rechts X-Versatz', 'mm', 0.1], ['anchor_right_dy', 'Anker rechts Y-Versatz', 'mm', 0.1],
   ['scale_left', 'Riemenmaß links', '×', 0.001], ['scale_right', 'Riemenmaß rechts', '×', 0.001],
   ['pen_dx', 'Stift-Versatz X', 'mm', 0.1], ['pen_dy', 'Stift-Versatz Y', 'mm', 0.1],
   ['radius', 'Riemenscheiben-Radius', 'mm', 0.01],
@@ -31,6 +32,11 @@ export function mountSimulator(root) {
   const errNow = h('div', { class: 'pulse' });
   const kv = h('dl', { class: 'kv' });
   const spark = h('canvas', { class: 'spark', 'aria-label': 'Verlauf der Abweichung' });
+  const jobErr = h('div', { class: 'stats' });
+  const jobErrNote = h('p', { class: 'muted', style: { fontSize: '14px' } });
+  const proof = sect('Genauigkeit der gezeichneten Spur',
+    h('p', { class: 'muted', style: { fontSize: '14px' } }, 'Abweichung der gezeichneten Spur von der Sollkontur. Das ist der Genauigkeitsnachweis des letzten Zeichnens im Simulator.'),
+    jobErr, jobErrNote);
   const live = sect('Ist/Soll-Vergleich',
     h('p', { class: 'muted', style: { fontSize: '14px' } }, 'Soll ist die Position, die die Software für den Stift annimmt. Ist ist die Position in der simulierten echten Maschine. Die Differenz zeigt, wie gut Vorverzerrung und Referenz wirken.'),
     errNow, kv, spark);
@@ -47,6 +53,14 @@ export function mountSimulator(root) {
     c.stroke();
     c.fillStyle = cs.getPropertyValue('--text-3').trim(); c.font = `11px ${cs.getPropertyValue('--font-mono')}`;
     c.fillText(`${fmt(max, 2)} mm`, 6, 12);
+  }
+
+  function paintProof() {
+    const e = store.get('simInfo')?.job_error;
+    const cell = (v, l) => h('div', { class: 'stat' }, h('b', null, v == null ? '–' : `${fmt(v, 3)} mm`), h('span', null, l));
+    if (!e) { jobErr.replaceChildren(cell(null, 'Maximum'), cell(null, 'Mittel'), cell(null, '95. Perzentil')); jobErrNote.textContent = 'Noch keine Auswertung. Sie erscheint, sobald im Simulator etwas gezeichnet wurde.'; return; }
+    jobErr.replaceChildren(cell(e.max_mm, 'Maximum'), cell(e.mean_mm, 'Mittel'), cell(e.p95_mm, '95. Perzentil'));
+    jobErrNote.textContent = e.samples != null ? `Ausgewertet an ${fmt(e.samples, 0)} Stützpunkten.` : '';
   }
 
   function paintLive() {
@@ -78,7 +92,6 @@ export function mountSimulator(root) {
       onChange: (v) => save({ ...opts(), perturb: { ...opts().perturb, [key]: v } }) });
     fields[key] = f; grid.append(f.el);
   }
-  const speedF = numField({ label: 'Simulator-Tempo', unit: '×', step: 1, min: 0.1, value: opts().speed ?? 1, onChange: (v) => save({ ...opts(), speed: v || 1 }) });
   const sx = numField({ label: 'Echter Start X', unit: 'mm', step: 1, value: opts().start?.[0] ?? 0, onChange: (v) => save({ ...opts(), start: [v ?? 0, opts().start?.[1] ?? 0] }) });
   const sy = numField({ label: 'Echter Start Y', unit: 'mm', step: 1, value: opts().start?.[1] ?? 0, onChange: (v) => save({ ...opts(), start: [opts().start?.[0] ?? 0, v ?? 0] }) });
   const presets = h('div', { class: 'row' }, PRESETS.map(([name, p]) => h('button', { class: 'btn sm', type: 'button', onClick: () => {
@@ -96,11 +109,11 @@ export function mountSimulator(root) {
   }));
   const active = h('div', { class: 'row', style: { alignItems: 'center' } });
   const err = sect('Fehler einbauen, um die Vorverzerrung zu testen',
-    h('p', { class: 'muted', style: { fontSize: '14px' } }, 'Die simulierte Maschine weicht absichtlich von dem ab, was die Software annimmt. Danach ein Testbild zeichnen und prüfen, wie groß die Abweichung wird. Die Fehler gelten ab der nächsten Verbindung.'),
-    presets, grid, h('div', { class: 'grid2' }, speedF.el, h('span')), h('div', { class: 'grid2' }, sx.el, sy.el), reconnect,
+    h('p', { class: 'muted', style: { fontSize: '14px' } }, 'Die simulierte Maschine weicht absichtlich von dem ab, was die Software annimmt. Danach ein Testbild zeichnen und prüfen, wie groß die Abweichung wird. Die Fehler gelten ab der nächsten Verbindung. Das Simulator-Tempo wählst du oben bei „Verbinden“.'),
+    presets, grid, h('div', { class: 'grid2' }, sx.el, sy.el), reconnect,
     h('div', { class: 'note warn' }, 'Beim Neuverbinden geht die Referenz verloren und die Spur wird gelöscht.'), active);
 
-  root.append(live, err);
+  root.append(proof, live, err);
 
   function paintActive() {
     const p = store.get('simInfo')?.perturb ?? {};
@@ -109,7 +122,7 @@ export function mountSimulator(root) {
       ...(ks.length ? ks.map((k) => h('span', { class: 'chip warn' }, `${k} = ${p[k]}`)) : [h('span', { class: 'chip ok' }, 'keine')]));
   }
 
-  store.on(['simInfo', 'state'], () => { paintLive(); paintActive(); }, { immediate: true });
+  store.on(['simInfo', 'state'], () => { paintLive(); paintProof(); paintActive(); }, { immediate: true });
   window.addEventListener('themechange', paintSpark);
 
   /* ---------- Polling nur wenn sichtbar ---------- */

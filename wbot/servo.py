@@ -51,7 +51,7 @@ class ServoModel:
     def check(self, angle_deg: float) -> float:
         """Return ``angle_deg`` if allowed, else raise (never silently clamp)."""
         # 0.25 deg tolerance: integer pulse rounding makes the pulse window a hair
-        # narrower than the nominal +-88 deg; values within it are clamped, not refused.
+        # narrower than the nominal +-44 deg; values within it are clamped, not refused.
         if not (self.min_deg - 0.25 <= angle_deg <= self.max_deg + 0.25):
             raise ServoLimitError(
                 f"{angle_deg:.1f} deg outside the allowed {self.min_deg:.1f}..{self.max_deg:.1f} deg "

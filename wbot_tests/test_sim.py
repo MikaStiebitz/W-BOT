@@ -102,7 +102,7 @@ def test_realtime_thread_runs_motion_and_is_thread_safe():
         if not chunk:
             break
         text += chunk
-    assert b"\r\nok\r\n" in b"\r\n" + text and b"<Run|" in text
+    assert b"\r\nok\r\n" in b"\r\n" + text and b"<Idle|" in text        # polled reports came back
     assert wall < 3.0 and emu.sim_time > 3.0                      # ~4 s of machine time in well under 3 s
     assert emu.firmware_position() == pytest.approx((100.0, 50.0), abs=0.02)
     emu.close()

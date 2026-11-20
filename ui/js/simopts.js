@@ -1,7 +1,7 @@
 // Simulator-Verbindungsoptionen (Fehler einbauen) - gemeinsam von Kopfzeile und Simulator-Panel genutzt.
 import { store } from './store.js';
 
-export const NEUTRAL = { anchor_dx: 0, anchor_dy: 0, radius: null, scale_left: 1, scale_right: 1, pen_dx: 0, pen_dy: 0 };
+export const NEUTRAL = { anchor_left_dx: 0, anchor_left_dy: 0, anchor_right_dx: 0, anchor_right_dy: 0, radius: null, scale_left: 1, scale_right: 1, pen_dx: 0, pen_dy: 0 };
 
 /** Nur abweichende Fehlerwerte senden; leer = fehlerfreier Simulator. */
 export function perturbBody(p) {

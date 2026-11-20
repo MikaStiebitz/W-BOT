@@ -8,7 +8,7 @@ Facts baked in here (see DECISIONS.md):
 * D-030  a servo axis needs ``homing: positive_direction: false`` or every positive
          angle is clamped to the same pulse.
 * D-032  (corrected, MG90S) 1000..2000 us = 180 deg -> 5.556 us/deg.  The pen axis spans
-         -88..+88 deg, axis 0 = servo centre = power-up position.
+         -44..+44 deg, axis 0 = servo centre = power-up position.
 * D-033  ``stepping.idle_ms`` must be 255 (= never disable): the servo signal is cut when
          the motors idle out.  The field is one byte capped at 254, so 255 is the "never".
 * an ``rc_servo`` with ``output_pin: NO_PIN`` invalidates the *whole* config, so a disabled
@@ -160,7 +160,7 @@ PRUEFEN NACH DEM NEUSTART (Boot-Log bzw. $CD):
     siehe D-029: ein falscher Block-Name wird still ignoriert, nur eine
     "Ignored key"-Zeile warnt)
   - keine "[MSG:ERR:"-Zeilen
-  - "Axis Z (-88.000,88.000)" und bei aktivem Revolver "Axis A (0.000,180.000)"
+  - "Axis Z (-44.000,44.000)" und bei aktivem Revolver "Axis A (0.000,180.000)"
   wbot.fluidnc_config.check_boot_log() und verify_dump() machen das automatisch.
 
 SICHERHEIT: keine Endschalter -> kein Homing, keine Soft-Limits in der Firmware.

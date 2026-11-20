@@ -113,10 +113,10 @@ class ServoSpec(_Model):
 class PenServo(ServoSpec):
     axis: Literal["Z", "A"] = "Z"
     pin: str = "gpio.4"
-    min_deg: float = -88.0
-    max_deg: float = 88.0
-    axis_min: float = -88.0
-    axis_travel: float = 176.0
+    min_deg: float = -44.0
+    max_deg: float = 44.0
+    axis_min: float = -44.0
+    axis_travel: float = 88.0
     up_deg: float = 20.0
     down_deg: float = 0.0
 

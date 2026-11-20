@@ -42,7 +42,7 @@ erklärt warum (sonst ließen sich Teile des Boards gar nicht anfahren).
 
 * Jede Zeile G-Code läuft vor dem Senden durch `wbot/safety.py` (Bereich, Servo-Grenzen,
   Revolver nur mit sicher gehobenem Stift, keine relativen XY-Fahrten).
-* Stift-Servo max. ±88°, Servo-Pulsfenster = Hard-Limit in der Firmware (1012–1988 µs).
+* Stift-Servo vorerst ±44° (Pulsfenster 1256–1744 µs = Hard-Limit in der Firmware, am Board bewiesen; mehr erst nach Freigabe wegen mechanischem Anschlag).
   MG90S: 1000–2000 µs = 180°.
 * Reihenfolge immer: Stift heben → warten → Revolver drehen → warten → Stift senken.
 * Nach dem Einschalten steht Z auf 0° (Stift „unten“, Revolver bei −90°): die erste Fahrt hebt den

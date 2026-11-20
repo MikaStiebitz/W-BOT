@@ -237,6 +237,21 @@ def create_app(machine: Machine | None = None, *, serve_ui: bool = True) -> Fast
     async def firmware_config():
         return m.firmware_config_text()
 
+    @app.get("/api/calibration/targets")
+    async def calib_targets(n_x: int = 5, n_y: int = 4, inset_mm: float = 20.0):
+        from ..calibration_api import calibration_targets
+        return await run(calibration_targets, m, n_x, n_y, inset_mm)
+
+    @app.post("/api/calibration/fit")
+    async def calib_fit(body: dict[str, Any]):
+        from ..calibration_api import calibration_fit
+        return await run(calibration_fit, m, body)
+
+    @app.post("/api/calibration/apply")
+    async def calib_apply(body: dict[str, Any]):
+        from ..calibration_api import calibration_apply
+        return await run(calibration_apply, m, body)
+
     @app.get("/api/simulator")
     async def simulator():
         return m.simulator_info()

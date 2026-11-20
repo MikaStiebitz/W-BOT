@@ -34,7 +34,8 @@ class MachineError(Exception):
 
 class Machine:
     def __init__(self, cfg: Config | None = None, listener: Callable[[dict], None] | None = None,
-                 config_path: str | Path | None = None):
+                 config_path: str | Path | None = None, persist: bool = False):
+        self.persist = persist                  # write config changes to disk (CLI/server only)
         self.config_path = Path(config_path) if config_path else None
         self.cfg = cfg or load_config(self.config_path)
         self.listener = listener
@@ -122,7 +123,7 @@ class Machine:
             self.pen_known = False
             self.sim_opts = dict(sim or {})
         self._emit({"type": "trace", "data": {"clear": True}})
-        self.log("info", f"Verbunden ueber {transport} ({self.port}).")
+        self.log("info", f"Verbunden über {transport} ({self.port}).")
         self._check_axes()
         self._try_restore_reference()
         return self.state()
@@ -218,6 +219,13 @@ class Machine:
         except KinematicsError:
             return None
 
+    def outside_safe_rect(self) -> bool:
+        ph = self.phys_xy()
+        if ph is None:
+            return False
+        xmin, ymin, xmax, ymax = self.cfg.safe_rect()
+        return not (xmin - 0.25 <= ph[0] <= xmax + 0.25 and ymin - 0.25 <= ph[1] <= ymax + 0.25)
+
     def axis(self, name: str) -> float | None:
         if self.client is None:
             return None
@@ -301,7 +309,7 @@ class Machine:
     def set_reference(self, x: float, y: float) -> dict:
         self._require_conn()
         if self.jobs and self.jobs.running:
-            raise MachineError("Waehrend eines Jobs nicht moeglich.", "job_running")
+            raise MachineError("Während eines Jobs nicht möglich.", "job_running")
         ms, _ = self.machine_state()
         if ms in ("run", "jog"):
             raise MachineError("Maschine bewegt sich - erst stoppen.", "moving")
@@ -310,18 +318,18 @@ class Machine:
             raise MachineError("Keine Positionsmeldung vom Controller.", "no_status")
         b = self.cfg.board
         if not (-50 <= x <= b.width_mm + 50 and -50 <= y <= b.height_mm + 50):
-            raise MachineError("Referenzposition liegt weit ausserhalb des Boards.", "bad_reference", 400)
+            raise MachineError("Referenzposition liegt weit außerhalb des Boards.", "bad_reference", 400)
         try:
             self.mapping = Mapping.from_config(self.cfg, (x, y), fw)
         except KinematicsError as exc:
-            raise MachineError(f"Referenz nicht moeglich: {exc}", "bad_reference", 400) from exc
+            raise MachineError(f"Referenz nicht möglich: {exc}", "bad_reference", 400) from exc
         bad = self.mapping.unreachable_points(self.cfg.safe_rect())
         if bad:
             self.mapping = None
             raise MachineError(
                 f"Die Firmware glaubt, die Gondel stehe bei ({fw[0]:.0f}, {fw[1]:.0f}) mm, du gibst aber "
                 f"({x:.0f}, {y:.0f}) mm an. So lassen sich {len(bad)} Punkte des Boards nicht anfahren. "
-                f"Haenge die Gondel vor dem Einschalten dorthin, wo die Firmware sie vermutet "
+                f"Hänge die Gondel vor dem Einschalten dorthin, wo die Firmware sie vermutet "
                 f"(Boot-Position der Config: {self.cfg.firmware.boot_physical[0]:.0f}, "
                 f"{self.cfg.firmware.boot_physical[1]:.0f} mm), und starte das Board neu.",
                 "reference_unreachable", 422)
@@ -349,21 +357,21 @@ class Machine:
             if fw and np.hypot(fw[0] - saved["firmware"][0], fw[1] - saved["firmware"][1]) <= FW_MATCH_MM:
                 self.set_reference(*saved["physical"])
                 self.reference["restored"] = True
-                self._warn("Referenz aus der letzten Sitzung wiederhergestellt - bitte pruefen, ob die "
-                           "Gondel wirklich dort haengt (nach Reset/Stromausfall ggf. neu referenzieren).")
+                self._warn("Referenz aus der letzten Sitzung wiederhergestellt - bitte prüfen, ob die "
+                           "Gondel wirklich dort hängt (nach Reset/Stromausfall ggf. neu referenzieren).")
         except Exception:  # noqa: BLE001
             log.exception("could not restore reference")
 
     def _need_reference(self) -> Mapping:
         if self.mapping is None:
-            raise MachineError("Erst die Gondelposition bestaetigen (Referenz setzen).", "no_reference")
+            raise MachineError("Erst die Gondelposition bestätigen (Referenz setzen).", "no_reference")
         return self.mapping
 
     # ----------------------------------------------------------------- guards
     def _ready_for_motion(self, *, allow_busy_job: bool = False) -> None:
         self._require_conn()
         if self.jobs and self.jobs.running and not allow_busy_job:
-            raise MachineError("Ein Job laeuft - erst pausieren oder abbrechen.", "job_running")
+            raise MachineError("Ein Job läuft - erst pausieren oder abbrechen.", "job_running")
         ms, alarm = self.machine_state()
         if ms == "alarm":
             raise MachineError("Controller im Alarm - erst entsperren.", "alarm")
@@ -374,22 +382,22 @@ class Machine:
         """Validate, stream, wait for completion. The single gate to the hardware."""
         problems = validate_gcode(lines, self.cfg, self.mapping,
                                   z_axis=self.axis(self.cfg.servos.pen.axis),
-                                  allow_unreferenced_xy=False)
+                                  allow_unreferenced_xy=False, start_outside=self.outside_safe_rect())
         if problems:
             p = problems[0]
             self.log("error", f"G-Code abgelehnt: {p.message} ({p.line!r})")
-            raise MachineError(f"Sicherheitspruefung: {p.message}", "unsafe", 422)
+            raise MachineError(f"Sicherheitsprüfung: {p.message}", "unsafe", 422)
         res = self.client.stream(lines, stop_on_error=True)
         if not getattr(res, "ok", True):
             raise MachineError(f"Controller meldet Fehler: {getattr(res, 'message', '') or getattr(res, 'status', 'unbekannt')}", "controller_error")
         if wait and not self.client.wait_idle(timeout=timeout):
-            raise MachineError("Zeitueberschreitung beim Warten auf das Ende der Bewegung.", "timeout", 504)
+            raise MachineError("Zeitüberschreitung beim Warten auf das Ende der Bewegung.", "timeout", 504)
 
     # ------------------------------------------------------------------ motion
     def _fmt_feed(self, feed: float | None, default: float) -> float:
         f = float(feed or default)
         if not 10 <= f <= max(self.cfg.firmware.max_rate_mm_min, 1.0) * 1.0001:
-            raise MachineError(f"Vorschub {f:.0f} mm/min ausserhalb 10..{self.cfg.firmware.max_rate_mm_min:.0f}.",
+            raise MachineError(f"Vorschub {f:.0f} mm/min außerhalb 10..{self.cfg.firmware.max_rate_mm_min:.0f}.",
                                "bad_feed", 400)
         return f
 
@@ -405,7 +413,7 @@ class Machine:
         xmin, ymin, xmax, ymax = self.cfg.safe_rect()
         if not (xmin <= x <= xmax and ymin <= y <= ymax):
             raise MachineError(
-                f"Ziel ({x:.1f}, {y:.1f}) mm liegt ausserhalb des erlaubten Bereichs "
+                f"Ziel ({x:.1f}, {y:.1f}) mm liegt außerhalb des erlaubten Bereichs "
                 f"({xmin:.0f}..{xmax:.0f} x {ymin:.0f}..{ymax:.0f} mm).", "out_of_bounds", 422)
 
     def goto(self, x: float, y: float, feed: float | None = None, pen: str | None = "up") -> dict:
@@ -426,16 +434,17 @@ class Machine:
         with self._cmd_lock:
             self._ready_for_motion()
             if abs(dx) > 500 or abs(dy) > 500:
-                raise MachineError("Jog-Schritt zu gross (max. 500 mm).", "bad_step", 400)
+                raise MachineError("Jog-Schritt zu groß (max. 500 mm).", "bad_step", 400)
             f = self._fmt_feed(feed, self.cfg.motion.jog_feed_mm_min)
             if self.mapping is None:
-                raise MachineError("Ohne Referenz ist Jog gesperrt - erst die Gondelposition bestaetigen.",
+                raise MachineError("Ohne Referenz ist Jog gesperrt - erst die Gondelposition bestätigen.",
                                    "no_reference")
             cur = self.phys_xy()
             if cur is None:
                 raise MachineError("Aktuelle Position unbekannt.", "no_position")
             tx, ty = cur[0] + dx, cur[1] + dy
             xmin, ymin, xmax, ymax = self.cfg.safe_rect()
+            want = (tx, ty)
             tx, ty = min(max(tx, xmin), xmax), min(max(ty, ymin), ymax)   # stop at the edge
             if np.hypot(tx - cur[0], ty - cur[1]) < 1e-6:
                 raise MachineError("Am Rand des erlaubten Bereichs.", "out_of_bounds", 422)
@@ -443,7 +452,11 @@ class Machine:
             if pen == "up" or (pen is None and not self.pen_known):
                 self._servo_move_locked("pen", self.cfg.servos.pen.up_deg)
             self._send_lines(self._move_lines(np.array([cur, (tx, ty)]), f))
-        return {"ok": True, "target": [tx, ty]}
+        clamped = abs(want[0] - tx) > 1e-6 or abs(want[1] - ty) > 1e-6
+        out = {"ok": True, "target": [tx, ty], "clamped": clamped}
+        if clamped:
+            out["warning"] = f"Schritt am Rand des erlaubten Bereichs gekürzt (Ziel {tx:.1f} | {ty:.1f} mm)."
+        return out
 
     def park(self) -> dict:
         x, y = self.cfg.motion.park_position
@@ -533,7 +546,7 @@ class Machine:
             self.jobs.on_estop()
         if self.reference:
             self.reference["uncertain"] = True
-        self._warn("NOT-HALT ausgeloest - Position nach dem Stopp pruefen, ggf. neu referenzieren.")
+        self._warn("NOT-HALT ausgelöst - Position nach dem Stopp prüfen, ggf. neu referenzieren.")
         return self.state()
 
     def unlock(self) -> dict:
@@ -562,7 +575,7 @@ class Machine:
                                       z_axis=self.axis(self.cfg.servos.pen.axis),
                                       allow_unreferenced_xy=False)
             if problems:
-                raise MachineError(f"Sicherheitspruefung: {problems[0].message}", "unsafe", 422)
+                raise MachineError(f"Sicherheitsprüfung: {problems[0].message}", "unsafe", 422)
             rep = self.client.send(line, timeout=30.0)
             return [getattr(rep, "text", None) or ("ok" if getattr(rep, "ok", False) else "error")]
 
@@ -572,16 +585,16 @@ class Machine:
 
     def update_config(self, patch: dict) -> dict:
         if self.client is not None and (self.jobs and self.jobs.running):
-            raise MachineError("Waehrend eines Jobs nicht moeglich.", "job_running")
+            raise MachineError("Während eines Jobs nicht möglich.", "job_running")
         try:
             new = deep_update(self.cfg, patch)
         except Exception as exc:  # noqa: BLE001
-            raise MachineError(f"Ungueltige Konfiguration: {exc}", "bad_config", 422) from exc
+            raise MachineError(f"Ungültige Konfiguration: {exc}", "bad_config", 422) from exc
         self.cfg = new
         if self.mapping is not None and self.reference:        # geometry may have changed
             self.mapping = Mapping.from_config(new, tuple(self.reference["physical"]),
                                                tuple(self.reference["firmware"]))
-        if self.config_path is not None or patch:
+        if self.persist:
             try:
                 save_config(new, self.config_path)
             except OSError as exc:

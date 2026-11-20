@@ -44,15 +44,15 @@ motion:
   min_chord_mm: 0.5
 
 servos:
-  pen:                                # Servo B, Z axis, IO22, +-88 deg max
+  pen:                                # Servo B, Z axis, gpio.4, +-44 deg (bewiesenes Fenster 1256..1744 us; mehr erst nach Freigabe)
     axis: Z
     pin: gpio.4                       # SCL am I2C-Header (IO22/Probe verschleift das Signal)
     center_us: 1500
     us_per_deg: 5.555556                # MG90S: 1000..2000 us == 180 deg
-    min_deg: -88
-    max_deg: 88
-    axis_min: -88
-    axis_travel: 176
+    min_deg: -44
+    max_deg: 44
+    axis_min: -44
+    axis_travel: 88
     up_deg: 20
     down_deg: 0
     settle_s: 0.30

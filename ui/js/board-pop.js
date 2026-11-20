@@ -5,6 +5,7 @@ import { api } from './api.js';
 import { run, gate, toast } from './ui.js';
 import { numField } from './widgets.js';
 import { caps } from './caps.js';
+import { ApiError } from './util.js';
 
 export function mountTargetPopover(wrap, store) {
   const set = (patch) => { const t = store.get('target'); if (t) store.set({ target: { ...t, ...patch } }); };
@@ -17,9 +18,10 @@ export function mountTargetPopover(wrap, store) {
   const goBtn = h('button', { class: 'btn primary', type: 'button' }, icon('target'), 'Dorthin fahren');
   const refBtn = h('button', { class: 'btn', type: 'button' });
   const refWarn = h('p', { class: 'field-hint' });
+  const refErr = h('div', { class: 'note danger', role: 'alert', hidden: true });
   const pop = h('div', { class: 'pop', hidden: true, role: 'dialog', 'aria-label': 'Ziel auf dem Brett' },
     h('h3', null, h('span', null, 'Punkt auf dem Brett'), close),
-    h('div', { class: 'grid2' }, xf.el, yf.el), info, reason, goBtn, refBtn, refWarn);
+    h('div', { class: 'grid2' }, xf.el, yf.el), info, reason, goBtn, refBtn, refErr, refWarn);
   wrap.append(pop);
 
   const feed = () => store.get('feed') || store.get('config')?.motion?.travel_feed_mm_min;
@@ -32,7 +34,8 @@ export function mountTargetPopover(wrap, store) {
   }));
   refBtn.addEventListener('click', () => run(refBtn, async () => {
     const t = store.get('target'); if (!t) return;
-    await api.reference(t.x, t.y);
+    refErr.hidden = true;
+    try { await api.reference(t.x, t.y); } catch (e) { if (e instanceof ApiError) { refErr.textContent = e.message; refErr.hidden = false; } throw e; }
     toast(`Referenz gesetzt: Gondel steht bei X ${fmt(t.x, 1)} · Y ${fmt(t.y, 1)} mm.`, 'ok');
     store.set({ target: null });
   }));
@@ -42,7 +45,7 @@ export function mountTargetPopover(wrap, store) {
   function update() {
     const t = store.get('target');
     pop.hidden = !t;
-    if (!t) { lastKey = ''; return; }
+    if (!t) { lastKey = ''; refErr.hidden = true; return; }
     const s = store.get('state'), cfg = store.get('config'), c = caps(s, store.get('job'));
     xf.set(t.x); yf.set(t.y);
     const r = cfg?.board ? [cfg.board.margin_mm, cfg.board.margin_mm, cfg.board.width_mm - cfg.board.margin_mm, cfg.board.height_mm - cfg.board.margin_mm] : s?.limits?.safe_rect;

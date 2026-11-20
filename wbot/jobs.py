@@ -64,7 +64,7 @@ class JobManager:
         except MachineError:
             raise
         except (ValueError, KeyError) as exc:
-            raise MachineError(f"Ungueltige Angaben: {exc}", "bad_request", 400) from exc
+            raise MachineError(f"Ungültige Angaben: {exc}", "bad_request", 400) from exc
         lay = body.get("layout") or {}
         if lay:
             if lay.get("fit"):
@@ -109,10 +109,11 @@ class JobManager:
                                current_slot=None if slot is None else slot - 1)
             plan = make_plan(d, m.cfg, mp, opts)
             lines = [ln.text for ln in plan.lines]
-            problems = validate_gcode(lines, m.cfg, mp, z_axis=m.axis(m.cfg.servos.pen.axis))
+            problems = validate_gcode(lines, m.cfg, mp, z_axis=m.axis(m.cfg.servos.pen.axis),
+                                      start_outside=m.outside_safe_rect())
             if problems:
                 p = problems[0]
-                raise MachineError(f"Sicherheitspruefung der Zeichnung: {p.message} (Zeile {p.index + 1})",
+                raise MachineError(f"Sicherheitsprüfung der Zeichnung: {p.message} (Zeile {p.index + 1})",
                                    "unsafe", 422)
         self._plan, self._intended = plan, d
         emu = m._emulator()
@@ -157,7 +158,7 @@ class JobManager:
                     if self._cancel.is_set():
                         self._finish_cancel()
                         return
-                    raise RuntimeError("Zeitueberschreitung beim Warten auf das Jobende.")
+                    raise RuntimeError("Zeitüberschreitung beim Warten auf das Jobende.")
             job["state"], job["progress"], job["eta_s"] = "done", 1.0, 0.0
             m.log("info", f"Job '{job['name']}' fertig.")
         except Exception as exc:  # noqa: BLE001

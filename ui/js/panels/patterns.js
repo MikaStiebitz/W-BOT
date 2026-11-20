@@ -85,7 +85,7 @@ export function mountPatterns(root) {
     const ps = store.get('patterns');
     if (!ps.length) { list.replaceChildren(h('p', { class: 'muted' }, 'Keine Testbilder vom Server erhalten.')); return; }
     if (!ps.some((p) => p.id === selected)) selected = ps[0].id;
-    list.replaceChildren(...ps.map((p) => h('button', { class: 'btn', type: 'button', 'aria-pressed': String(p.id === selected), title: p.description,
+    list.replaceChildren(...ps.map((p) => h('button', { class: 'btn sm', type: 'button', 'aria-pressed': String(p.id === selected), title: p.description,
       onClick: () => { selected = p.id; lsSet('wbot-pattern', selected); renderList(); renderParams(); schedule(true); } }, p.name)));
     desc.textContent = pat()?.description ?? '';
   }

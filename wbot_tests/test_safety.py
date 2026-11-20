@@ -33,3 +33,12 @@ def test_servo_limit_refused():
 def test_relative_xy_refused_and_unreferenced_refused():
     assert validate_gcode(["G91", "G1 X5 Y5"], CFG, M)
     assert validate_gcode(["G1 X5 Y5"], CFG, None)
+
+
+def test_way_in_from_outside_is_allowed_but_only_once():
+    lines = ["G1 X1 Y1 F3000", "G1 X750 Y500", "G1 X1 Y1"]      # firmware coords; ref (750,500)
+    m = Mapping.from_config(CFG, (0, 0), (0, 0))
+    lines = ["G1 X5 Y5 F3000", "G1 X300 Y300", "G1 X5 Y5"]
+    assert len(validate_gcode(lines, CFG, m)) >= 2
+    p = validate_gcode(lines, CFG, m, start_outside=True)
+    assert [x.index for x in p] == [2]                           # leaving again is refused

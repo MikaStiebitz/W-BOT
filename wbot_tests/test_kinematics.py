@@ -81,7 +81,7 @@ def test_pen_too_close_to_pulley_raises():
 
 def test_servo_model_windows():
     pen = ServoModel(CFG.servos.pen)
-    assert (pen.fw_min_us, pen.fw_max_us) == (1012, 1988)
+    assert (pen.fw_min_us, pen.fw_max_us) == (1256, 1744)
     assert pen.axis_value(0.0) == pytest.approx(0.0, abs=1e-9)
     assert pen.pulse_us(60) == pytest.approx(1500 + 60 * 1000 / 180)
     rev = ServoModel(CFG.servos.revolver)

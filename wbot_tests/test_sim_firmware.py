@@ -169,13 +169,13 @@ def test_servo_move_takes_feed_time_and_horn_lags():
     angle = PEN.angle_for_axis(20.0)
     assert h.emu.servo_angles()["pen"] == pytest.approx(angle, abs=0.01)
     assert h.status()["MPos"][2] == pytest.approx(20.0)
-    # horn slews with speed_deg_s: a 100 deg step needs >= 0.2 s even though the axis value arrives sooner
-    h.cmd("G1 Z-80 F600000")
+    # horn slews with speed_deg_s: a 60 deg step needs >= 0.2 s even though the axis value arrives sooner
+    h.cmd("G1 Z-40 F600000")
     h.emu.advance(0.05)
     a = h.emu.servo_angles()["pen"]
-    assert a > PEN.angle_for_axis(-80.0) + 5                      # still travelling
+    assert a > PEN.angle_for_axis(-40.0) + 5                      # still travelling
     h.run()
-    assert h.emu.servo_angles()["pen"] == pytest.approx(PEN.angle_for_axis(-80.0), abs=0.01)
+    assert h.emu.servo_angles()["pen"] == pytest.approx(PEN.angle_for_axis(-40.0), abs=0.01)
 
 
 def test_servo_clamp_pulse_window():

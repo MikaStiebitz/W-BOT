@@ -5,6 +5,7 @@ import { store } from './store.js';
 import { colorHex } from './widgets.js';
 import { mountTargetPopover } from './board-pop.js';
 import { strokesOf } from './drawing.js';
+import { drawCalibration } from './board-calib.js';
 
 const RL = 42, RB = 24, PAD = 12;                       // Lineal links / unten, Rand
 const NICE = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
@@ -110,7 +111,7 @@ export function mountBoard(root) {
     if (!cfg) return;
     ctx.save();
     ctx.beginPath(); ctx.rect(RL, 0, W - RL, H - RB); ctx.clip();
-    drawBoard(cfg); drawPreview(cfg); drawTrace(cfg); drawMachine(cfg); drawTarget(); drawHover();
+    drawBoard(cfg); drawPreview(cfg); drawTrace(cfg); drawMachine(cfg); drawCalibration(ctx, w2s, th, store.get('tab') === 'kalib' ? store.get('calib') : null, view, W, RL); drawTarget(); drawHover();
     ctx.restore();
     drawRulers();
   }
@@ -144,7 +145,7 @@ export function mountBoard(root) {
   function drawPreview(cfg) {
     const pv = store.get('preview');
     if (!opts.preview || !pv?.drawing) return;
-    ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.lineWidth = 2.2;
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.lineWidth = 1.4;
     let last = null;
     for (const s of strokesOf(pv.drawing)) {
       const pts = s.points;
@@ -152,13 +153,13 @@ export function mountBoard(root) {
       if (opts.travel && last) {
         ctx.setLineDash([4, 4]); ctx.strokeStyle = th.belt; ctx.lineWidth = 1; ctx.globalAlpha = .6;
         ctx.beginPath(); ctx.moveTo(...w2s(...last)); ctx.lineTo(...w2s(...pts[0])); ctx.stroke();
-        ctx.setLineDash([]); ctx.globalAlpha = 1; ctx.lineWidth = 2.2;
+        ctx.setLineDash([]); ctx.globalAlpha = 1; ctx.lineWidth = 1.4;
       }
-      ctx.strokeStyle = colorHex(cfg, s.color); ctx.globalAlpha = .85;
+      ctx.strokeStyle = colorHex(cfg, s.color); ctx.globalAlpha = .8;
       ctx.beginPath(); ctx.moveTo(...w2s(...pts[0]));
       for (let i = 1; i < pts.length; i++) ctx.lineTo(...w2s(...pts[i]));
       ctx.stroke(); ctx.globalAlpha = 1;
-      ctx.fillStyle = colorHex(cfg, s.color); ctx.beginPath(); const [a, b] = w2s(...pts[0]); ctx.arc(a, b, 3, 0, 7); ctx.fill();
+      if (opts.travel) { ctx.fillStyle = colorHex(cfg, s.color); ctx.beginPath(); const [a, b] = w2s(...pts[0]); ctx.arc(a, b, 2.5, 0, 7); ctx.fill(); }
       last = pts[pts.length - 1];
     }
   }
@@ -256,7 +257,7 @@ export function mountBoard(root) {
     ctx.fillStyle = th.rbg; ctx.fillRect(0, 0, RL, H); ctx.fillRect(0, H - RB, W, RB);
     ctx.strokeStyle = th.edge; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(RL - .5, 0); ctx.lineTo(RL - .5, H - RB); ctx.lineTo(W, H - RB + .5); ctx.stroke();
     const [major, minor] = steps();
-    ctx.font = `11px ${th.font}`; ctx.fillStyle = th.rink; ctx.strokeStyle = th.rink;
+    ctx.font = `11px ${th.font}`; ctx.fillStyle = th.rink; ctx.strokeStyle = th.rink; ctx.globalAlpha = .75; ctx.lineWidth = 1;
     const [wx0, wy1] = s2w(RL, 0), [wx1, wy0] = s2w(W, H - RB);
     const first = (v, s) => Math.ceil(v / s) * s;
     ctx.beginPath(); ctx.textAlign = 'center'; ctx.textBaseline = 'top';
@@ -274,6 +275,7 @@ export function mountBoard(root) {
     ctx.stroke();
     ctx.textAlign = 'left'; ctx.textBaseline = 'top';
     ctx.fillText('mm', 6, H - RB + 7);
+    ctx.globalAlpha = 1;
   }
 
   /* ---------- Eingabe: Hover, Klick, Pan, Pinch, Rad ---------- */
@@ -346,7 +348,7 @@ export function mountBoard(root) {
     } else simChip.hidden = true;
   }
 
-  store.on(['state', 'config', 'preview', 'trace', 'target'], () => { updateNotes(); updateReadout(); invalidate(); });
+  store.on(['state', 'config', 'preview', 'trace', 'target', 'calib', 'tab'], () => { updateNotes(); updateReadout(); invalidate(); });
   store.on('config', () => { if (view.mode !== 'user') fit(view.mode); });
   readTheme(); resize(); updateNotes();
 }

@@ -51,10 +51,10 @@ def test_matches_live_backup_except_intended_differences():
     # (key -> (live value, generated value))
     intended = {
         "meta": (old["meta"], new["meta"]),                          # generator provenance text
-        "axes.z.max_travel_mm": (180.0, 176.0),                      # axis -88..88 instead of 0..180
-        "axes.z.homing.mpos_mm": (-90.0, -88.0),
-        "axes.z.motor0.rc_servo.min_pulse_us": (1250, 1012),         # 5.556 us/deg, +-88 deg
-        "axes.z.motor0.rc_servo.max_pulse_us": (1750, 1988),
+        "axes.z.max_travel_mm": (180.0, 88.0),                       # axis -44..44 instead of 0..180
+        "axes.z.homing.mpos_mm": (-90.0, -44.0),
+        "axes.z.motor0.rc_servo.min_pulse_us": (1250, 1256),         # 5.556 us/deg, +-44 deg
+        "axes.z.motor0.rc_servo.max_pulse_us": (1750, 1744),
         "axes.z.motor0.rc_servo.output_pin": ("gpio.22", "gpio.4"),  # IO22/Probe smears the signal -> SCL
     }
     diff = {k: (old.get(k), new.get(k)) for k in old.keys() | new.keys() if old.get(k) != new.get(k)}
@@ -112,8 +112,8 @@ def test_servo_pulse_windows_equal_servomodel():
         assert a["max_rate_mm_per_min"] == 600000.0 and a["soft_limits"] is False
         assert (a["homing"]["mpos_mm"], a["max_travel_mm"]) == (spec.axis_min, spec.axis_travel)
     pen, rev = d["axes"]["z"], d["axes"]["a"]
-    assert (pen["motor0"]["rc_servo"]["min_pulse_us"], pen["motor0"]["rc_servo"]["max_pulse_us"]) == (1012, 1988)
-    assert (pen["homing"]["mpos_mm"], pen["max_travel_mm"]) == (-88.0, 176.0)
+    assert (pen["motor0"]["rc_servo"]["min_pulse_us"], pen["motor0"]["rc_servo"]["max_pulse_us"]) == (1256, 1744)
+    assert (pen["homing"]["mpos_mm"], pen["max_travel_mm"]) == (-44.0, 88.0)
     assert (rev["motor0"]["rc_servo"]["min_pulse_us"], rev["motor0"]["rc_servo"]["max_pulse_us"]) == (1000, 2000)
     assert (rev["homing"]["mpos_mm"], rev["max_travel_mm"]) == (0.0, 180.0)
     assert (pen["motor0"]["rc_servo"]["output_pin"], rev["motor0"]["rc_servo"]["output_pin"]) == ("gpio.4", "gpio.32")
@@ -128,7 +128,7 @@ def _fluidnc_pulse(axis: dict, pos: float) -> float:
     return rc["min_pulse_us"] + (pos - amin) / (amax - amin) * (rc["max_pulse_us"] - rc["min_pulse_us"])
 
 
-@pytest.mark.parametrize("letter,angles", [("z", [-88, -45, -10, 0, 20, 45, 88]),
+@pytest.mark.parametrize("letter,angles", [("z", [-44, -30, -10, 0, 20, 30, 44]),
                                            ("a", [-90, -60, 0, 60, 90])])
 def test_axis_value_maps_back_to_the_right_pulse(letter, angles):
     d = _parse(generate_firmware_config(CFG))
@@ -144,7 +144,7 @@ def test_pen_axis_zero_is_servo_centre_and_window_is_hard_limit():
     d = _parse(generate_firmware_config(CFG))
     z = d["axes"]["z"]
     assert _fluidnc_pulse(z, 0.0) == pytest.approx(1500.0, abs=0.6)   # power-up position = centre
-    assert _fluidnc_pulse(z, 500.0) == 1988 and _fluidnc_pulse(z, -500.0) == 1012
+    assert _fluidnc_pulse(z, 500.0) == 1744 and _fluidnc_pulse(z, -500.0) == 1256
 
 
 def test_revolver_disabled_omits_axis_with_explanation():
@@ -262,7 +262,7 @@ Grbl 3.9 [FluidNC v3.9.9 (wifi) '$' for help]
 [MSG:INFO: Axis count 4]
 [MSG:INFO: Axis X (-2700.000,0.000)]
 [MSG:INFO: Axis Y (-2700.000,0.000)]
-[MSG:INFO: Axis Z (-88.000,88.000)]
+[MSG:INFO: Axis Z (-44.000,44.000)]
 [MSG:INFO: Axis A (0.000,180.000)]
 [MSG:INFO: Kinematic system: WallPlotter]
 [MSG:INFO: Init Done]
@@ -299,7 +299,7 @@ def test_boot_log_errors_and_missing_kinematics():
 def test_boot_log_axis_count_and_ranges():
     wrong_count = check_boot_log(GOOD_LOG.replace("Axis count 4", "Axis count 3"), CFG)
     assert [i.key for i in wrong_count] == ["axis_count"]
-    old_range = check_boot_log(GOOD_LOG.replace("(-88.000,88.000)", "(0.000,180.000)"), CFG)
+    old_range = check_boot_log(GOOD_LOG.replace("(-44.000,44.000)", "(0.000,180.000)"), CFG)
     assert [i.key for i in old_range] == ["axis_range.Z"]
     neg = check_boot_log(GOOD_LOG.replace("(0.000,180.000)", "(-180.000,0.000)"), CFG)    # D-030 failure
     assert [i.key for i in neg] == ["axis_range.A"]

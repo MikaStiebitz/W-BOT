@@ -4,6 +4,7 @@ import { icon } from '../icons.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
 import { run, gate, toast } from '../ui.js';
+import { ApiError } from '../util.js';
 import { numField, segmented, swatch } from '../widgets.js';
 import { caps } from '../caps.js';
 
@@ -18,18 +19,35 @@ export function mountJog(root) {
   const rx = numField({ label: 'Gondel steht bei X', unit: 'mm', step: 0.1, value: 750 });
   const ry = numField({ label: 'Y', unit: 'mm', step: 0.1, value: 500 });
   const presets = h('div', { class: 'row', style: { alignItems: 'center' } });
-  const refBtn = h('button', { class: 'btn primary', type: 'button' }, icon('target'), 'Gondel steht jetzt hier');
+  const refBtn = h('button', { class: 'btn', type: 'button' }, icon('target'), 'Gondel steht jetzt hier');
+  const bootBtn = h('button', { class: 'btn primary', type: 'button' }, icon('home'), 'Boot-Position übernehmen');
   const refNote = note();
+  const refErr = h('div', { class: 'note danger', role: 'alert', hidden: true });
+  async function setRef(x, y) {
+    refErr.hidden = true;
+    try {
+      await api.reference(x, y);
+      toast(`Referenz gesetzt: X ${fmt(x, 1)} · Y ${fmt(y, 1)} mm.`, 'ok');
+    } catch (e) {
+      if (e instanceof ApiError) { refErr.textContent = e.message; refErr.hidden = false; }
+      throw e;
+    }
+  }
   refBtn.addEventListener('click', () => run(refBtn, async () => {
     const x = rx.get(), y = ry.get();
     if (x == null || y == null) { toast('Bitte X und Y der Gondel eintragen.', 'error'); return; }
-    await api.reference(x, y);
-    toast(`Referenz gesetzt: X ${fmt(x, 1)} · Y ${fmt(y, 1)} mm.`, 'ok');
+    await setRef(x, y);
+  }));
+  bootBtn.addEventListener('click', () => run(bootBtn, async () => {
+    const b = store.get('state')?.reference?.boot_physical ?? [0, 0];
+    rx.input.value = String(b[0]); ry.input.value = String(b[1]);
+    await setRef(b[0], b[1]);
   }));
   const refSect = sect('Referenz',
     refState,
-    h('p', { class: 'muted', style: { fontSize: '14px' } }, 'Die Maschine hat keine Endschalter. Sag der Software, wo die Gondel gerade wirklich steht, dann sind absolute Fahrten möglich. Alternativ auf das Brett klicken.'),
-    h('div', { class: 'grid2' }, rx.el, ry.el), presets, refBtn, refNote);
+    h('p', { class: 'muted', style: { fontSize: '14px' } }, 'Nach dem Einschalten oder Reset glaubt die Firmware, die Gondel hänge in ihrem Ursprung. Die Referenz muss dazu passen, wo die Gondel wirklich hängt.'),
+    bootBtn,
+    h('div', { class: 'grid2' }, rx.el, ry.el), presets, refBtn, refErr, refNote);
 
   /* ---------- Jog ---------- */
   const stepSeg = segmented({ label: 'Schrittweite', value: store.get('step'), fill: true,
@@ -55,11 +73,12 @@ export function mountJog(root) {
   const mid = h('div', { class: 'mid' });
   const jogNote = note();
   const penWarn = h('div', { class: 'note warn' }, 'Der Stift ist unten: Jog zeichnet jetzt eine Linie. Erst „Stift oben“ wählen, wenn das nicht gewollt ist.');
+  const penUnknown = h('div', { class: 'note' }, 'Stift-Position unbekannt – wird vor der ersten Fahrt gehoben.');
   const refWarn = h('div', { class: 'note' }, 'Ohne Referenz fährt der Jog in Firmware-Koordinaten (ungenau, nur zum Grobpositionieren).');
   const jogSect = sect('Schritt-Fahrt',
     stepSeg.el,
     h('div', { class: 'pad' }, h('span'), bUp, h('span'), bL, mid, bR, h('span'), bDn, h('span')),
-    h('div', { class: 'row' }, feedF.el), feedSeg.el, penWarn, refWarn, jogNote,
+    h('div', { class: 'row' }, feedF.el), feedSeg.el, penWarn, penUnknown, refWarn, jogNote,
     h('p', { class: 'field-hint' }, 'Tastatur: Pfeiltasten fahren einen Schritt. Nicht im Eingabefeld.'));
 
   /* ---------- Gehe zu ---------- */
@@ -117,14 +136,17 @@ export function mountJog(root) {
         : 'Keine Referenz. Absolute Fahrten, Zeichnen und Park sind gesperrt.';
     const lbl = ref?.set ? 'Referenz neu setzen' : 'Gondel steht jetzt hier';
     if (refBtn._lbl !== lbl) { refBtn._lbl = lbl; refBtn.replaceChildren(icon('target'), lbl); }
-    refBtn.classList.toggle('primary', !ref?.set);
-    gate(refBtn, c.move); refNote.textContent = c.move;
+    const bp = ref?.boot_physical ?? [0, 0], bl = `Boot-Position übernehmen (${fmt(bp[0], 0)} | ${fmt(bp[1], 0)})`;
+    if (bootBtn._lbl !== bl) { bootBtn._lbl = bl; bootBtn.replaceChildren(icon('home'), bl); }
+    bootBtn.classList.toggle('primary', !ref?.set);
+    gate(refBtn, c.move); gate(bootBtn, c.move); refNote.textContent = c.move;
 
     stepSeg.set(store.get('step'));
     [bUp, bDn, bL, bR].forEach((b) => gate(b, c.move));
     jogNote.textContent = c.move;
     mid.textContent = `${store.get('step')} mm`;
-    penWarn.hidden = !(c.connected && s.pen && !s.pen.up);
+    penWarn.hidden = !(c.connected && s.pen && s.pen.known !== false && !s.pen.up);
+    penUnknown.hidden = !(c.connected && s.pen && s.pen.known === false);
     refWarn.hidden = !(c.connected && !c.referenced);
 
     gate(goBtn, c.abs); gate(parkBtn, c.abs); goNote.textContent = c.abs;

@@ -56,6 +56,7 @@ export const store = createStore({
   trace: [],            // [[x0,y0,x1,y1,down,color], ...]   (mutiert, dann touch('trace'))
   logs: [],             // {n,level,text,t}                  (mutiert, dann touch('logs'))
   logSeq: 0,
+  calib: null,          // Kalibrier-Overlay {targets, measured, hot, result, rowIdx}
   target: null,         // angeklickter Brettpunkt {x,y,sx,sy}
   tab: lsGet('wbot-tab', 'fahren'),
   step: lsGet('wbot-step', 10),

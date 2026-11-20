@@ -48,9 +48,12 @@ def pen_state_after(axis_z: float | None, cfg: Config) -> str:
 
 
 def validate_gcode(lines: list[str], cfg: Config, mapping: Mapping | None, *,
-                   z_axis: float | None = None, allow_unreferenced_xy: bool = False
-                   ) -> list[Problem]:
+                   z_axis: float | None = None, allow_unreferenced_xy: bool = False,
+                   start_outside: bool = False) -> list[Problem]:
     """Return a list of problems (empty = safe to send).
+
+    ``start_outside``: the pen currently sits outside the safe rect (e.g. in the board corner
+    after power-up); targets are tolerated until the first one inside the rect.
 
     Checks: every XY target maps to a physical point inside the safe rect (needs
     ``mapping``), servo targets are inside their limits, an A (revolver) move only
@@ -87,16 +90,16 @@ def validate_gcode(lines: list[str], cfg: Config, mapping: Mapping | None, *,
             try:
                 z_angle = pen.angle_for_axis(w["Z"] if absolute else (z_axis or 0.0) + w["Z"])
                 if not pen.min_deg - 0.3 <= z_angle <= pen.max_deg + 0.3:
-                    problems.append(Problem(i, raw, f"Stift-Winkel {z_angle:.1f}° ausserhalb der Grenzen"))
+                    problems.append(Problem(i, raw, f"Stift-Winkel {z_angle:.1f}° außerhalb der Grenzen"))
             except Exception as exc:  # noqa: BLE001
-                problems.append(Problem(i, raw, f"Stift-Wert ungueltig: {exc}"))
+                problems.append(Problem(i, raw, f"Stift-Wert ungültig: {exc}"))
             z_axis = w["Z"] if absolute else (z_axis or 0.0) + w["Z"]
         if has_a:
             if pen_state_after(z_axis, cfg) != "up":
                 problems.append(Problem(i, raw, "Revolver darf nur drehen, wenn der Stift sicher oben ist"))
             a_ang = rev.angle_for_axis(w["A"])
             if not rev.min_deg - 0.3 <= a_ang <= rev.max_deg + 0.3:
-                problems.append(Problem(i, raw, f"Revolver-Winkel {a_ang:.1f}° ausserhalb der Grenzen"))
+                problems.append(Problem(i, raw, f"Revolver-Winkel {a_ang:.1f}° außerhalb der Grenzen"))
         if has_xy:
             if not absolute:
                 problems.append(Problem(i, raw, "Relative XY-Fahrten (G91) sind gesperrt"))
@@ -116,9 +119,12 @@ def validate_gcode(lines: list[str], cfg: Config, mapping: Mapping | None, *,
             except KinematicsError as exc:
                 problems.append(Problem(i, raw, f"Position nicht erreichbar: {exc}"))
                 continue
-            if not (xmin - TOL_MM <= p[0] <= xmax + TOL_MM and ymin - TOL_MM <= p[1] <= ymax + TOL_MM):
+            inside = xmin - TOL_MM <= p[0] <= xmax + TOL_MM and ymin - TOL_MM <= p[1] <= ymax + TOL_MM
+            if inside:
+                start_outside = False             # entered the safe area: strict from here on
+            elif not start_outside:               # (the way in from outside, e.g. the boot corner, is allowed)
                 problems.append(Problem(
-                    i, raw, f"Ziel ({p[0]:.1f}, {p[1]:.1f}) mm ausserhalb des erlaubten Bereichs"))
+                    i, raw, f"Ziel ({p[0]:.1f}, {p[1]:.1f}) mm außerhalb des erlaubten Bereichs"))
     return problems
 
 

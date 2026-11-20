@@ -5,7 +5,7 @@
      GET  /api/ports                      -> [{device, description}]      (Port-Auswahl)
      POST /api/connect {transport, port?, baudrate?, sim?:{speed, physical_start, perturb}} -> State
      POST /api/disconnect                 -> State
-     POST /api/reference {x, y}           -> State
+     POST /api/reference {x, y}           -> State   (422 reference_unreachable: deutscher Text wird angezeigt)
      POST /api/jog {dx, dy, feed?}        -> {ok}
      POST /api/goto {x, y, feed?, pen:"up"} -> {ok}
      POST /api/park                       -> {ok}
@@ -22,11 +22,14 @@
      GET  /api/config                     -> Config
      PUT  /api/config {Teil-Patch}        -> Config
      GET  /api/firmware-config            -> text/plain (YAML)
-     GET  /api/simulator                  -> Simulator-Info | null        (nur Transport sim)
+     GET  /api/simulator                  -> {physical, intended, firmware, error_mm, job_error:{max_mm,mean_mm,p95_mm,samples}?, perturb, trace} | null
+     GET  /api/calibration/targets?n_x&n_y&inset_mm -> {targets:[[x,y]], pattern?:{id,params}}   (Reiter Kalibrieren)
+     POST /api/calibration/fit {measurements:[{target,measured}], free:null} -> CalibResult
+     POST /api/calibration/apply (gleicher Body)       -> {applied, result, config}
      WS   /ws  <- {type:"state"|"log"|"job"|"trace", data|...}           (Client sendet nichts)
 
-   NICHT benutzt: POST /api/servo (die UI nutzt /api/pen {angle} und /api/revolver {angle},
-   weil beide den Sicherheits-Gate samt Stift-hoch-Regel durchlaufen).
+   NICHT benutzt: POST /api/servo (die UI nutzt /api/pen {angle} und /api/revolver {angle};
+   /api/servo hebt laut Backend ebenfalls den Stift vor dem Revolver, ist aber doppelt gemoppelt).
 
    Fehler: HTTP 4xx/5xx mit {error, code} -> Toast mit dem deutschen `error`-Text, danach ApiError.
 */
@@ -109,6 +112,9 @@ export const api = {
   putConfig: (patch) => request('PUT', '/config', patch),
   firmwareConfig: () => get('/firmware-config'),
   simulator: (o) => get('/simulator', o),
+  calTargets: (nx, ny, inset, o) => get(`/calibration/targets?n_x=${nx}&n_y=${ny}&inset_mm=${inset}`, o),
+  calFit: (body) => request('POST', '/calibration/fit', body),
+  calApply: (body) => request('POST', '/calibration/apply', body),
 };
 
 /* ---------- WebSocket mit Backoff ---------- */

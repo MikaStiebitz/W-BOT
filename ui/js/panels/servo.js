@@ -31,7 +31,7 @@ export function mountServo(root) {
 
   /* ---------- Stift ---------- */
   const penPulse = h('div', { class: 'pulse' });
-  const penSl = slider({ min: -88, max: 88, step: 'any', value: 0, label: 'Stift-Winkel' });
+  const penSl = slider({ min: -44, max: 44, step: 'any', value: 0, label: 'Stift-Winkel' });
   const penNum = numField({ label: 'Winkel', unit: '°', step: 0.5, value: 0, cls: 'angle-in' });
   const penLive = toggle({ label: 'Live beim Ziehen', checked: true });
   const penIs = h('div', { class: 'field-hint' });
@@ -122,7 +122,8 @@ export function mountServo(root) {
 
   const limits = () => {
     const l = store.get('state')?.limits;
-    return { pen: l?.pen ?? [-88, 88], revolver: l?.revolver ?? [-90, 90] };
+    const sp = store.get('config')?.servos;
+    return { pen: l?.pen ?? (sp ? [sp.pen.min_deg, sp.pen.max_deg] : [-44, 44]), revolver: l?.revolver ?? (sp ? [sp.revolver.min_deg, sp.revolver.max_deg] : [-90, 90]) };
   };
 
   function paintPulse() {

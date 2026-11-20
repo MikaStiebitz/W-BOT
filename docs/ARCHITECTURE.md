@@ -9,7 +9,7 @@ Neuer Code: `wbot/` (Python-Paket), `ui/` (statische Web-UI, kein Build-Schritt)
 * Board 1500 × 1000 mm, Ursprung unten links, X rechts, Y oben, alles in mm.
 * Anker (Riemenscheiben-Mittelpunkte): links (−100, 1350), rechts (1600, 1350). GT2, 40 Zähne, Teilkreisradius 12,732 mm. steps_per_mm = 200·16/(40·2) = 40.
 * FluidNC läuft mit `kinematics: WallPlotter` (naiv: Riemenlänge = Abstand Ankermittelpunkt → Stift). X-Achse = linker Riemen, Y-Achse = rechter Riemen.
-* Servo B (Stift): MG90S an gpio.4 (SCL am I2C-Header; IO22 verschleift das Signal, vorläufig), FluidNC-Achse **Z**, ±88° max, 1000–2000 µs = 180° (5,556 µs/°), Mitte 1500 µs. Firmware-Pulsfenster = Pulse von ±88° (1012–1988 µs), Achse −88…+88 (`positive_direction: false`, `mpos_mm: -88`, `max_travel_mm: 176`).
+* Servo B (Stift): MG90S an gpio.4 (SCL am I2C-Header; IO22 verschleift das Signal, vorläufig), FluidNC-Achse **Z**, ±44° vorerst (mechanischer Anschlag; Hardware-Thread: 1256–1744 µs bewiesen), 1000–2000 µs = 180° (5,556 µs/°), Mitte 1500 µs. Firmware-Pulsfenster = Pulse der Grenzwinkel (1256–1744 µs), Achse −44…+44 (`positive_direction: false`, `mpos_mm: -44`, `max_travel_mm: 88`). Per Config auf ±88° erweiterbar, sobald die Mechanik freigegeben ist.
 * Servo A (Revolver): MG90S an IO32, FluidNC-Achse **A**, 3 Farben bei −60/0/+60° mechanisch = Achsenwert 30/90/150 (Achse 0…180 über 1000–2000 µs).
 * **Reihenfolge-Regel:** erst Stift heben (und warten), dann Revolver drehen (und warten), dann Stift senken. Nie gleichzeitig. Servos haben keine Rückmeldung → nur absolute Winkel + Wartezeiten (`ServoModel.travel_time_s`).
 * Es gibt keine Endschalter, kein Homing, keine Firmware-Softlimits. Der erlaubte Bereich wird **hostseitig** erzwungen.

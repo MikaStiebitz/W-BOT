@@ -8,6 +8,7 @@ import { mountBoard, pushTrace } from './board.js';
 import { mountJog } from './panels/jog.js';
 import { mountServo } from './panels/servo.js';
 import { mountPatterns } from './panels/patterns.js';
+import { mountCalibration } from './panels/calibration.js';
 import { mountSimulator } from './panels/simulator.js';
 import { mountConsole } from './panels/console.js';
 import { mountSettings } from './panels/settings.js';
@@ -16,6 +17,7 @@ const TABS = [
   { id: 'fahren', label: 'Fahren', mount: mountJog },
   { id: 'servo', label: 'Servos', mount: mountServo },
   { id: 'bilder', label: 'Testbilder', mount: mountPatterns },
+  { id: 'kalib', label: 'Kalibrieren', mount: mountCalibration },
   { id: 'sim', label: 'Simulator', mount: mountSimulator, when: (s) => s?.connection?.transport === 'sim' && s.connection.status === 'connected' },
   { id: 'konsole', label: 'Konsole', mount: mountConsole },
   { id: 'einst', label: 'Einstellungen', mount: mountSettings },

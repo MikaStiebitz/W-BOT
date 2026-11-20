@@ -29,6 +29,11 @@ export function mountHeader(root) {
     options: [{ value: 'sim', label: 'Simulator' }, { value: 'serial', label: 'Seriell' }],
     onChange: (v) => store.set({ transport: v }),
   });
+  const SPEEDS = [1, 5, 20, 60];
+  const speedSeg = segmented({ label: 'Simulator-Tempo', value: store.get('simOpts')?.speed ?? 1,
+    options: SPEEDS.map((v) => ({ value: v, label: `${v}×`, title: v === 1 ? 'Echtzeit' : `${v}-fach beschleunigt` })),
+    onChange: (v) => { const o = { ...store.get('simOpts'), speed: v }; store.set({ simOpts: o }); lsSet('wbot-simopts', o); } });
+  const speedWrap = h('div', { class: 'conn-speed' }, h('span', { class: 'field-label' }, 'Tempo'), speedSeg.el);
   const portSel = h('select', { 'aria-label': 'Serieller Port', onChange: (e) => store.set({ port: e.target.value || null }) });
   const portRefresh = h('button', { class: 'btn icon-only', type: 'button', title: 'Portliste aktualisieren', 'aria-label': 'Portliste aktualisieren',
     onClick: () => run(portRefresh, async () => store.set({ ports: await api.ports() })) }, icon('refresh'));
@@ -45,7 +50,8 @@ export function mountHeader(root) {
   const themeBtn = h('button', { class: 'btn sm theme-btn', type: 'button', title: 'Farbschema wechseln' });
   const paintTheme = () => {
     const cur = THEMES.find((t) => t[0] === currentTheme()) || THEMES[0];
-    clear(themeBtn).append(icon(cur[2]), h('span', null, cur[1]));
+    clear(themeBtn).append(icon(cur[2]), h('span', { class: 'lbl' }, cur[1]));
+    themeBtn.setAttribute('aria-label', `Farbschema: ${cur[1]}`);
   };
   themeBtn.addEventListener('click', () => {
     const i = THEMES.findIndex((t) => t[0] === currentTheme());
@@ -56,14 +62,14 @@ export function mountHeader(root) {
 
   const r1 = h('div', { class: 'top-r1' },
     h('div', { class: 'brand' }, logo(), h('span', null, 'W-BOT'), h('small', null, 'Wandplotter')),
-    h('div', { class: 'conn' }, transportSeg.el, portSel, portRefresh, connBtn, connInfo),
+    h('div', { class: 'conn' }, transportSeg.el, portSel, portRefresh, speedWrap, connBtn, connInfo),
     h('span', { class: 'top-sp' }),
     themeBtn);
 
   /* ----- Zeile 2: Anzeigen ----- */
   const badge = h('span', { class: 'state-badge', 'data-state': 'disconnected', 'aria-live': 'polite' });
   const ro = (label) => { const v = h('span', { class: 'ro-v' }); return { v, el: h('div', { class: 'ro' }, h('span', { class: 'ro-l' }, label), v) }; };
-  const phys = ro('Position physisch (mm)'), fw = ro('Position Firmware (mm)'), pen = ro('Stift'), rev = ro('Revolver');
+  const phys = ro('Physisch (mm)'), fw = ro('Firmware (mm)'), pen = ro('Stift'), rev = ro('Revolver');
   const refChip = h('span', { class: 'chip' });
   const wsChip = h('span', { class: 'chip' });
   const r2 = h('div', { class: 'top-r2' }, badge, phys.el, fw.el, pen.el, rev.el, refChip, h('span', { class: 'top-sp' }), wsChip);
@@ -105,6 +111,9 @@ export function mountHeader(root) {
       portSel.value = ports.some((p) => p.device === want) ? want : '';
     }
     portSel.hidden = portRefresh.hidden = transport !== 'serial';
+    speedWrap.hidden = transport !== 'sim';
+    speedSeg.set(store.get('simOpts')?.speed ?? 1);
+    speedSeg.buttons.forEach((b) => { b.disabled = connected || connecting; });
     portSel.disabled = connected || connecting;
     gate(portRefresh, connected ? 'Erst trennen.' : '');
 
@@ -123,12 +132,13 @@ export function mountHeader(root) {
     xy(fw, connected ? s.position?.firmware : null, 2);
     if (!connected) { phys.v.textContent = '–'; fw.v.textContent = '–'; }
 
-    if (connected && s.pen) pen.v.textContent = `${s.pen.up ? 'oben' : 'unten'} · ${fmt(s.pen.angle, 0)}°`; else pen.v.textContent = '–';
+    if (connected && s.pen && s.pen.known === false) pen.v.textContent = 'unbekannt';
+    else if (connected && s.pen) pen.v.textContent = `${s.pen.up ? 'oben' : 'unten'} · ${fmt(s.pen.angle, 0)}°`; else pen.v.textContent = '–';
     if (connected && s.revolver) {
       const slot = s.revolver.slot, nm = slot ? cfg?.colors?.[slot - 1]?.name : null;
       rev.v.textContent = slot ? `Slot ${slot}${nm ? ' · ' + nm : ''}` : `zwischen Slots · ${fmt(s.revolver.angle, 0)}°`;
     } else rev.v.textContent = '–';
-    pen.v.className = 'ro-v' + (connected && s.pen && !s.pen.up ? '' : ' dim');
+    pen.v.className = 'ro-v' + (connected && s.pen && s.pen.known !== false && !s.pen.up ? '' : ' dim');
     rev.v.className = 'ro-v' + (connected ? '' : ' dim');
 
     refChip.hidden = !connected;
@@ -137,6 +147,7 @@ export function mountHeader(root) {
     refChip.textContent = r?.uncertain ? 'Referenz unsicher' : r?.restored ? 'Referenz wiederhergestellt' : r?.set ? 'Referenz gesetzt' : 'Keine Referenz';
 
     const ws = store.get('ws');
+    wsChip.hidden = ws === 'open';
     wsChip.className = 'chip ' + (ws === 'open' ? 'ok' : 'danger');
     wsChip.textContent = ws === 'open' ? 'Live' : ws === 'connecting' ? 'Verbinde zum Server …' : 'Server getrennt – verbinde neu …';
 
@@ -145,8 +156,9 @@ export function mountHeader(root) {
     if (ms === 'alarm') items.push(['alarm', alarmText(s.machine.alarm) || 'Alarm aktiv.']);
     if (conn?.status === 'error' && conn.error) items.push(['err', conn.error]);
     if (ws !== 'open' && s) items.push(['err', 'Live-Verbindung zum Server unterbrochen. Angezeigte Werte können veraltet sein. Die Seite verbindet automatisch neu.']);
-    if (connected && r?.uncertain) items.push(['warn', 'Die Referenz ist unsicher: Die Gondel steht eventuell nicht mehr dort, wo die Software sie vermutet. Im Zweifel neu referenzieren.']);
-    else if (connected && r?.restored) items.push(['warn', 'Die Referenz wurde aus der letzten Sitzung wiederhergestellt. Prüfen, ob die Gondel wirklich dort steht, sonst neu referenzieren.']);
+    const warns = s?.warnings || [];
+    if (connected && r?.uncertain && !warns.length) items.push(['warn', 'Referenz unsicher: Die Gondel steht eventuell nicht mehr an der erwarteten Stelle. Im Zweifel neu referenzieren.']);
+    else if (connected && r?.restored && !r?.uncertain) items.push(['warn', 'Die Referenz stammt aus der letzten Sitzung. Prüfen, ob die Gondel wirklich dort steht, sonst neu referenzieren.']);
     for (const w of s?.warnings || []) items.push(['warn', w]);
     const key = JSON.stringify(items);
     if (banners._key !== key) {
@@ -161,6 +173,6 @@ export function mountHeader(root) {
     }
   }
 
-  store.on(['state', 'config', 'ws', 'ports', 'transport', 'port', 'job'], update, { immediate: true });
+  store.on(['state', 'config', 'ws', 'ports', 'transport', 'port', 'job', 'simOpts'], update, { immediate: true });
   window.addEventListener('themechange', paintTheme);
 }
