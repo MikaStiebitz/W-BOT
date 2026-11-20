@@ -181,13 +181,14 @@ class DeviceSource(_CaptureSource):
                 cap.release()
                 continue
             w, h, _fps = self.want
-            # Each property change restarts the DirectShow graph (~3 s on a typical webcam), so only the
-            # ones that matter: MJPG first (uncompressed 1080p is limited to a few fps by USB), then the size.
-            # The frame rate is left to the camera (setting it costs another restart and changes nothing).
+            # Size FIRST, then MJPG: DirectShow picks the media type when the size changes, so MJPG set before
+            # the size is silently replaced by uncompressed YUY2 - which USB 2 carries at only ~5 fps in 1080p
+            # (measured on the test webcam: YUY2 5.3 fps, MJPG 30 fps). Never set the frame rate afterwards:
+            # that renegotiates the format and falls back to YUY2 again. Each change restarts the graph (~3 s).
             if (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))) != (w, h):
-                cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
                 cap.set(cv2.CAP_PROP_FRAME_WIDTH, w)
                 cap.set(cv2.CAP_PROP_FRAME_HEIGHT, h)
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
             cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
             ok, img = cap.read()
             if ok and img is not None:
