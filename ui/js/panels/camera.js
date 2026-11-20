@@ -19,7 +19,7 @@ export function mountCamera(root) {
     { value: 'none', label: 'Aus' }, { value: 'device', label: 'Gerät' }, { value: 'url', label: 'Stream' }, { value: 'sim', label: 'Simulator', title: 'Künstliche Kamera, die den Simulator filmt' }],
   onChange: (v) => setSource({ kind: v }) });
   const idx = numField({ label: 'Geräte-Nr.', min: 0, max: 9, step: 1, value: cur().source?.index ?? 0, onChange: (v) => v != null && setSource({ kind: 'device', index: Math.round(v) }) });
-  const res = selectField({ label: 'Auflösung', value: '1920x1080', options: [['1920x1080', '1920 × 1080'], ['1280x720', '1280 × 720'], ['3840x2160', '3840 × 2160']],
+  const res = selectField({ label: 'Auflösung', value: '1920x1080', options: [['1920x1080', '1920 × 1080'], ['2560x1440', '2560 × 1440'], ['3840x2160', '3840 × 2160'], ['1280x720', '1280 × 720']],
     onChange: (v) => { const [w, hh] = v.split('x').map(Number); setSource({ width: w, height: hh }); } });
   const url = h('input', { type: 'text', placeholder: 'http://192.168.1.50:8080/video', 'aria-label': 'Stream-Adresse' });
   const urlBtn = h('button', { class: 'btn', type: 'button' }, 'Verbinden');
