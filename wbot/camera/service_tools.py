@@ -128,3 +128,16 @@ class ToolsMixin:
         except MachineError as exc:
             out["errors"].append(exc.message)
         return out
+
+    # ------------------------------------------------------------------ gondola position from the belts
+    def locate_gondola(self, apply: bool = False) -> dict:
+        """Where the pen is, from the two belts in the picture (``gondola_find``). ``apply`` sets it as the
+        machine's reference (the same as "gondola is here" in the UI)."""
+        from .gondola_find import locate
+        g = self.geometry()
+        res = locate(self.m.cfg, g, self.averaged(3))
+        if apply:
+            if not res["ok"]:
+                raise MachineError(res.get("error") or "Gondola not found.", "not_found", 422)
+            res["state"] = self.m.set_reference(*res["pen"])
+        return res

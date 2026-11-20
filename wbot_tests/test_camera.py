@@ -279,6 +279,7 @@ def test_guard_blocks_job_and_starts_queued_job_when_free():
         m.camera = svc
         svc.settings["people"]["guard"] = "protect"
         svc.use_image(cam.render((), None))
+        svc._track_stop.set()                                # drive the detector by hand, not from the loop
         for _ in range(18):
             svc.presence.update(cam.render((), None))
         cam.person = (700.0, 400.0)
@@ -373,3 +374,32 @@ def test_exposure_change_is_not_an_object_and_roi_limits_detection():
     finally:
         svc.shutdown()
         m.shutdown()
+
+
+def test_ghost_object_fades_out():
+    """Something that was in the picture at the start and left (or a lighting jump) must not stick."""
+    m, svc, cam = _guard_rig()
+    try:
+        cam.person = (700.0, 400.0)
+        for _ in range(8):                                   # person already there when watching starts
+            svc.presence.update(cam.render((), None))
+        cam.person = None                                    # ... and leaves: the revealed board looks "new"
+        states = [svc.presence.update(cam.render((), None)) for _ in range(40)]
+        assert not states[-1]["present"], states[-1].get("bbox")
+    finally:
+        svc.shutdown()
+        m.shutdown()
+
+
+def test_gondola_found_from_its_belts():
+    from wbot.camera.gondola_find import locate
+    from wbot.camera.geometry import BoardCamera
+    cfg = Config()
+    cam = SimCamera(cfg, seed=3)
+    brd = np.array([[0, 0], [1500, 0], [1500, 1000], [0, 1000]], float)
+    g = BoardCamera.fit(cam.project(brd), brd, cam.size)
+    for pen in [(600.0, 400.0), (300.0, 200.0), (1100.0, 650.0)]:
+        r = locate(cfg, g, cam.render((), pen))
+        assert r["ok"] and math.dist(r["pen"], pen) < 15, (pen, r)
+    r = locate(cfg, g, cam.render((), None))                  # no gondola: nothing hangs on the belts
+    assert not r["ok"]

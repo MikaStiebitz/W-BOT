@@ -21,6 +21,8 @@ WORK_W = 480
 MIN_AREA_FRAC = 0.008          # of the watched area (board surroundings)
 MAX_OBJECTS = 6
 DIFF_MIN = 22.0                # colour difference (0..255) to the remembered background
+STILL_DIFF = 6.0               # frame-to-frame change below this = not moving
+STILL_UPDATES = 20             # ~8 s without any movement: absorbed into the background (ghost)
 ON_FRAMES, OFF_FRAMES = 3, 6
 
 
@@ -30,6 +32,8 @@ class PresenceWatch:
 
     def reset(self) -> None:
         self.clean: np.ndarray | None = None
+        self.prev: np.ndarray | None = None          # previous small frame (temporal change)
+        self.still: np.ndarray | None = None         # updates a pixel has not changed
         self.mask: np.ndarray | None = None          # small person mask (uint8)
         self.k = 1.0
         self.n = 0
@@ -49,6 +53,8 @@ class PresenceWatch:
         if self.clean is None or self.clean.shape != small.shape:
             self.reset()
             self.clean = small.copy()
+            self.prev = small.copy()
+            self.still = np.zeros(small.shape[:2], np.int32)
         self.k, self.n = k, self.n + 1
         H, W = small.shape[:2]
         area = np.full((H, W), 255, np.uint8)
@@ -96,12 +102,20 @@ class PresenceWatch:
             self.present = False
         mask = np.isin(lab, objs).astype(np.uint8) * 255 if objs else np.zeros_like(fg)
         self.mask = mask
-        # remembered background: learn where nothing stands; under an object only very slowly, so a
-        # forgotten object or a wrong start picture fades out after a few minutes
+        # temporal stillness: a pixel that has not changed for a while is scenery, not someone standing there
+        moved = np.abs(small - self.prev).max(axis=2) > STILL_DIFF
+        self.still = np.where(moved, 0, self.still + 1)
+        self.prev = small
+        # remembered background: learn where nothing stands; under an object only very slowly - unless the
+        # "object" has been perfectly still for a while: that is a ghost (a lighting jump, something that was
+        # in the start picture and left), so it is absorbed within a few seconds
         free = cv2.dilate(mask, np.ones((15, 15), np.uint8)) == 0
         if not lighting:
+            ghost = ~free & (self.still >= STILL_UPDATES)
+            slow = ~free & ~ghost
             self.clean[free] = self.clean[free] * 0.9 + small[free] * 0.1
-            self.clean[~free] = self.clean[~free] * 0.998 + small[~free] * 0.002
+            self.clean[ghost] = self.clean[ghost] * 0.7 + small[ghost] * 0.3
+            self.clean[slow] = self.clean[slow] * 0.998 + small[slow] * 0.002
         st_out: dict = {"present": self.present, "t": now, "objects": len(objs), "adapting": bool(lighting)}
         if self.present:
             self.last_seen = now

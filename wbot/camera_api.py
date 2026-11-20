@@ -10,6 +10,7 @@
     DELETE /api/camera/calibrate            -> info
     POST   /api/camera/auto-setup?pick_camera=1 -> {camera, board (applied), motors (measured, not applied), errors}
     GET    /api/camera/motors/suggest       -> {image_points, board_points}  (motor bodies, not applied)
+    POST   /api/camera/gondola/locate {apply?} -> {pen, belts, contrast, ok, error?} (+ state when applied as reference)
     GET    /api/drawing-area/suggest        -> {rect, margins} largest usable area for the configured anchors
     POST   /api/camera/anchors {left:[u,v], right:[u,v], z_mm?, apply?} -> measured anchors vs config (+ config)
     POST   /api/camera/queue-job {job body}  -> {queued}  (starts once nobody stands at the board) ; DELETE cancels
@@ -141,6 +142,10 @@ def register_camera_routes(app: FastAPI, m, svc: CameraService) -> None:
             except ValueError as exc:
                 raise MachineError(str(exc), "not_found", 422) from exc
         return await run(go)
+
+    @app.post("/api/camera/gondola/locate")
+    async def cam_gondola(body: dict[str, Any] | None = None):
+        return await run(svc.locate_gondola, bool((body or {}).get("apply")))
 
     @app.get("/api/camera/motors/suggest")
     async def cam_motors():

@@ -17,7 +17,7 @@ export function mountBoardCam(bar, invalidate, sizeHint) {
   bar.append(btn, grp);
 
   // no error pop-ups: the loop retries by itself (server restart, camera re-opening); a quiet hint is enough
-  const loop = frameLoop({ view: 'board', fps: 6, width: sizeHint, onFrame: (b) => { bmp?.close?.(); bmp = b; note.hidden = true; invalidate(); },
+  const loop = frameLoop({ view: 'board', fps: () => Math.min(15, store.get('camera')?.settings?.view?.fps ?? 10), width: sizeHint, onFrame: (b) => { bmp?.close?.(); bmp = b; note.hidden = true; invalidate(); },
     onError: (e) => { note.hidden = false; note.title = e.message; } });
 
   function sync() {

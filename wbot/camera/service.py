@@ -46,7 +46,7 @@ DEFAULTS: dict[str, Any] = {
                           {"id": 2, "x": 1450.0, "y": 50.0}, {"id": 3, "x": 50.0, "y": 50.0}],
                 "gondola": {"enabled": True, "id": 10, "size_mm": 50.0, "height_mm": 36.0, "offset_mm": [0.0, 90.0]}},
     "tracking": {"warn_mm": 8.0},
-    "view": {"px_per_mm": 1.0, "margin_mm": 30.0},
+    "view": {"px_per_mm": 1.0, "margin_mm": 30.0, "fps": 10},     # fps: how often the browser fetches a picture
     "line_mm": 2.0,              # marker line width (cross detection)
     "latency_ms": 150.0,
     "anchor_z_mm": 41.0,

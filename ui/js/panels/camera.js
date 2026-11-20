@@ -30,6 +30,8 @@ export function mountCamera(root) {
   const rot = selectField({ label: 'Rotate', value: '0', options: [['0', '0°'], ['90', '90°'], ['180', '180°'], ['270', '270°']],
     onChange: (v) => put({ rotate: Number(v) }) });
   const mir = toggle({ label: 'Mirror', onChange: (v) => put({ mirror: v }) });
+  const vfps = selectField({ label: 'Live view', value: '10', options: [['5', '5 fps'], ['10', '10 fps'], ['15', '15 fps'], ['30', 'max']],
+    onChange: (v) => put({ view: { fps: Number(v) } }) });
   const devBtn = h('button', { class: 'btn', type: 'button' }, icon('refresh'), 'Find webcams');
   const devs = h('div', { class: 'cam-devs' });
   devBtn.addEventListener('click', () => run(devBtn, async () => {
@@ -114,6 +116,7 @@ export function mountCamera(root) {
     const cam = store.get('camera'), s = cam?.settings, src = cam?.source;
     if (s) {
       kind.set(s.source.kind); idx.set(s.source.index); rot.select.value = String(s.rotate ?? 0); mir.set(!!s.mirror);
+      vfps.select.value = String(s.view?.fps ?? 10);
       res.select.value = `${s.source.width}x${s.source.height}`;
       if (document.activeElement !== url) url.value = s.source.url ?? '';
     }
@@ -121,7 +124,7 @@ export function mountCamera(root) {
     for (const b of devs.querySelectorAll('.cam-dev')) b.setAttribute('aria-pressed', String(k === 'device' && Number(b.dataset.index) === s?.source?.index));
     devRow.hidden = k !== 'device'; devs.hidden = k !== 'device'; urlRow.hidden = k !== 'url';
     status.textContent = !src ? 'No camera active.' : src.error ? src.error
-      : src.size ? `${src.size[0]} × ${src.size[1]} px, ${fmt(src.fps, 1)} fps` : 'Waiting for the first picture ...';
+      : src.size ? `${src.size[0]} × ${src.size[1]} px, camera delivers ${fmt(src.fps, 0)} fps` : 'Waiting for the first picture ...';
     if (src && visible) view.start(); else view.stop();
     const g = cam?.geometry;
     const covPct = (() => {
@@ -138,7 +141,7 @@ export function mountCamera(root) {
   }
 
   root.append(
-    sect('1 Camera', kind.el, devRow, devs, urlRow, h('div', { class: 'grid2' }, rot.el, h('div', { style: { alignSelf: 'end' } }, mir.el)), status),
+    sect('1 Camera', kind.el, devRow, devs, urlRow, h('div', { class: 'grid3' }, rot.el, vfps.el, h('div', { style: { alignSelf: 'end' } }, mir.el)), status),
     sect('2 Live view', viewBox, ov.el,
       h('p', { class: 'field-hint' }, 'Orange: board edge · yellow: drawing area · green cross: pen (software) · blue circle: pen (camera).')),
     sect('3 Align to the board', calInfo, autoBtn, editBox, calNote,

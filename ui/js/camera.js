@@ -6,7 +6,7 @@ import { api } from './api.js';
 /** Frame loop: fetches /api/camera/frame.jpg and delivers ImageBitmaps. Pauses while nobody watches. */
 export function frameLoop({ view = 'raw', width = null, fps = 10, onFrame, onError, quality = 72 }) {
   let on = false, busy = false, timer = null, lastErr = 0;
-  const period = () => 1000 / Math.max(1, fps);
+  const period = () => 1000 / Math.max(1, typeof fps === 'function' ? fps() : fps);
   async function tick() {
     timer = null;
     if (!on || busy) return;

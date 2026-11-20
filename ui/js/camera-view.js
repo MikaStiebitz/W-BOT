@@ -22,7 +22,7 @@ export function mountCameraView(root) {
   let cr = { x: 0, y: 0, w: 1920, h: 1080 }, kk = 1;     // crop (full-resolution px) and its scale to the canvas
 
   const full = () => store.get('camera')?.source?.size ?? (bmp ? [bmp.width, bmp.height] : [1920, 1080]);
-  const loop = frameLoop({ view: 'raw', fps: 8,
+  const loop = frameLoop({ view: 'raw', fps: () => store.get('camera')?.settings?.view?.fps ?? 10,
     width: () => (edit ? null : Math.min(full()[0], Math.round(W * dpr * full()[0] / cr.w))),
     onFrame: (b) => { bmp?.close?.(); bmp = b; msg.hidden = true; layout(); invalidate(); },
     onError: (e) => { msg.hidden = false; msg.textContent = e.message; } });
