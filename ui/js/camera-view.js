@@ -138,7 +138,7 @@ export function mountCameraView(root) {
       ctx.fillStyle = pr.present ? 'rgba(255,80,160,.18)' : 'rgba(255,255,255,.08)';
       ctx.strokeStyle = '#ff50a0'; ctx.lineWidth = 2;
       for (const o of pr.outlines ?? [pr.outline]) { path(o, true); ctx.fill(); ctx.stroke(); }
-      ctx.strokeStyle = '#ffe14d'; ctx.lineWidth = 2.5; ctx.beginPath();
+      ctx.strokeStyle = 'rgba(255,225,77,.8)'; ctx.lineWidth = 2; ctx.beginPath();
       for (const [a, b2, c, d] of pr.skeleton ?? []) { ctx.moveTo(...T(a, b2)); ctx.lineTo(...T(c, d)); }
       ctx.stroke();
       if (pr.present && pr.bbox) {

@@ -124,7 +124,16 @@ class PresenceWatch:
     def _skeleton(mask: np.ndarray, k: float) -> list[list[float]]:
         """Medial axis of the silhouette as short segments [x0, y0, x1, y1] in full-resolution px."""
         from skimage.morphology import skeletonize
-        sk = skeletonize(cv2.GaussianBlur(mask, (7, 7), 0) > 127)
+        sk = skeletonize(cv2.GaussianBlur(mask, (15, 15), 0) > 127).astype(np.uint8)
+        ys0 = np.nonzero(mask.any(axis=1))[0]
+        spur = max(3, int(0.08 * (np.ptp(ys0) if len(ys0) else 0)))     # prune short side branches (noise)
+        kern = np.ones((3, 3), np.uint8)
+        for _ in range(spur):
+            nb = cv2.filter2D(sk, -1, kern, borderType=cv2.BORDER_CONSTANT) - sk
+            ends = (sk == 1) & (nb <= 1)
+            if not ends.any():
+                break
+            sk[ends] = 0
         ys, xs = np.nonzero(sk)
         pts = set(zip(xs.tolist(), ys.tolist()))
         segs = []
