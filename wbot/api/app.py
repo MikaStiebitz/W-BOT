@@ -209,6 +209,11 @@ def create_app(machine: Machine | None = None, *, serve_ui: bool = True) -> Fast
             return handler
         app.post(f"/api/{name}")(_make(name))
 
+    @app.post("/api/estop/clear")
+    async def estop_clear():
+        """Reset the controller, unlock it and clear the emergency-stop state (no server restart needed)."""
+        return await run(m.clear_estop)
+
     @app.post("/api/gcode")
     async def gcode(b: GcodeBody):
         return {"replies": await run(m.send_raw, b.line)}

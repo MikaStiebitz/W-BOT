@@ -54,6 +54,7 @@ class Machine(ReferenceMixin, MotionMixin, SimMixin):
         self.mapping: Mapping | None = None
         self.reference: dict | None = None      # {physical, firmware, restored, uncertain}
         self.warnings: list[str] = []
+        self.estopped = False                   # emergency stop triggered and not yet cleared
         self.jobs = None                        # JobManager (set lazily, see jobs.py)
         self._sim_trace_sent = 0
         self._last_ref_save = 0.0
@@ -353,6 +354,7 @@ class Machine(ReferenceMixin, MotionMixin, SimMixin):
                        "revolver": [round(rev.min_deg, 2), round(rev.max_deg, 2)]},
             "job": self.jobs.info() if self.jobs else None,
             "warnings": list(self.warnings),
+            "estopped": self.estopped,
         }
 
     # ----------------------------------------------------------------- guards
@@ -412,7 +414,25 @@ class Machine(ReferenceMixin, MotionMixin, SimMixin):
             self.jobs.on_estop()
         if self.reference:
             self.reference["uncertain"] = True
+        self.estopped = True
         self._warn("EMERGENCY STOP triggered - check the position after the stop, re-reference if necessary.")
+        return self.state()
+
+    def clear_estop(self) -> dict:
+        """Leave the emergency-stop state without restarting the server: reset the controller (Ctrl-X), unlock it ($X)
+        if it is in alarm, and forget the stop. The position reference stays marked uncertain until it is set again."""
+        if self.jobs and self.jobs._thread is not None:
+            self.jobs._thread.join(5.0)             # let a stopped job finish its clean-up before the controller is reset
+        if self.client is not None:
+            try:
+                self.client.reset(5.0)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("reset during emergency-stop clearing failed: %s", exc)
+            if not self.client.unlock():
+                raise MachineError("The controller stays in alarm after the reset. Check the board, then try again.", "unlock_failed")
+        self.warnings = [w for w in self.warnings if "EMERGENCY STOP" not in w]
+        self.estopped = False
+        self.log("info", "Emergency stop cleared.")
         return self.state()
 
     def unlock(self) -> dict:
@@ -420,6 +440,7 @@ class Machine(ReferenceMixin, MotionMixin, SimMixin):
         if not self.client.unlock():
             raise MachineError("Unlock failed - the controller stays in alarm.", "unlock_failed")
         self.warnings = [w for w in self.warnings if "EMERGENCY STOP" not in w]
+        self.estopped = False
         return self.state()
 
     def reset(self) -> dict:

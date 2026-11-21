@@ -17,6 +17,7 @@ Hardware versions live in their own folder (`v1.0/`, `v1.1/`, …). Software cha
 - Canvas editor in the Draw tab: text, formulas, function plots, symbols, emoji and images as movable elements
 - "Show writing" overlay and a check before drawing over existing writing (camera)
 - Whiteboard quiz over MCP and a check against writing already on the board (camera)
+- Emergency stop can be cleared from the UI ("Reset and continue", `POST /api/estop/clear`): resets and unlocks the controller and forgets the stop, no server restart needed
 - New slider look; tests run against the built-in defaults instead of the local `config/wbot.yaml`
 
 ## v1.0 — 2026-11-20

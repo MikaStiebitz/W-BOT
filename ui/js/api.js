@@ -81,6 +81,7 @@ export const api = {
   resume: () => post('/resume'),
   cancel: () => post('/cancel'),
   estop: () => post('/estop'),
+  clearEstop: () => post('/estop/clear'),
   unlock: () => post('/unlock'),
   reset: () => post('/reset'),
   gcode: (line) => post('/gcode', { line }),

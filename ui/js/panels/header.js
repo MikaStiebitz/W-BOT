@@ -153,18 +153,22 @@ export function mountHeader(root) {
     wsChip.textContent = ws === 'connecting' ? 'Connecting to the server …' : 'Server not reachable';
 
     const items = [];
-    if (ms === 'alarm') items.push(['alarm', 'alarm', alarmText(s.machine.alarm) || 'The machine is in alarm.']);
+    const stopped = !!s?.estopped || (s?.warnings || []).some((w) => w.startsWith('EMERGENCY STOP'));
+    if (stopped) items.push(['estop', 'estop', 'Emergency stop active. Check the gondola and the board, then reset to continue.']);
+    else if (ms === 'alarm') items.push(['alarm', 'alarm', alarmText(s.machine.alarm) || 'The machine is in alarm.']);
     if (conn?.status === 'error' && conn.error) items.push(['conn:' + conn.error, 'err', conn.error]);
     const r = s?.reference;
     if (connected && r?.uncertain) items.push(['ref-uncertain', 'warn', 'The gondola may no longer be where the software thinks. Set the position again if in doubt.']);
-    for (const w of s?.warnings || []) items.push(['w:' + w, 'warn', w]);
+    for (const w of s?.warnings || []) if (!w.startsWith('EMERGENCY STOP')) items.push(['w:' + w, 'warn', w]);
     const shown = items.filter(([k]) => !dismissed.has(k));
     const key = JSON.stringify(shown);
     if (banners._key !== key) {
       banners._key = key;
       clear(banners);
       for (const [k, cls, text] of shown) {
-        banners.append(cls === 'alarm' ? bannerRow(k, 'alarm', text,
+        banners.append(cls === 'estop' ? bannerRow(k, 'alarm', text,
+          h('button', { class: 'btn sm', type: 'button', onClick: (e) => run(e.currentTarget, async () => { await api.clearEstop(); toast('Emergency stop cleared. Set the gondola position again if it moved.', 'ok'); }) }, icon('refresh'), 'Reset and continue'))
+          : cls === 'alarm' ? bannerRow(k, 'alarm', text,
           h('button', { class: 'btn sm', type: 'button', onClick: (e) => run(e.currentTarget, async () => { await api.unlock(); toast('Unlocked.', 'ok'); }) }, icon('unlock'), 'Unlock'),
           h('button', { class: 'btn sm', type: 'button', onClick: (e) => run(e.currentTarget, async () => { await api.reset(); toast('Controller reset.', 'info'); }) }, icon('refresh'), 'Reset'))
           : bannerRow(k, cls, text));
