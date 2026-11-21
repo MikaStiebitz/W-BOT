@@ -219,7 +219,7 @@ Sicherheits-Gate, Referenz-Pflicht, Beschnitt und `safety.py`.
 * Auto-Kalibrierung (`autocal.py`): Messkreuze zeichnen → Gondel links/rechts oben parken → jedes Kreuz in einem 4 px/mm-Ausschnitt finden (Vorlage + Geradenfit beider Arme), verdeckte Kreuze aus der anderen Ansicht → `calibration.fit_geometry`. Übernommen wird nur per `POST /api/calibration/apply`. WS `{"type":"autocal"}`.
 * Sim-Kamera (`simcam.py`): schräge, verrauschte Kamera filmt die echte Plant-Spur samt Gondel und Markern – damit sind Einmessen, Tracking und Auto-Kalibrierung ohne Hardware getestet (`wbot_tests/test_camera.py`).
 * Maßband-Kalibrierung: Muster `tape-points` (Kreuze A–I), nur Abstände messen, Fit von Riemenmaß (gut bestimmt) und Ankern (teilweise) aus Abstandsresiduen.
-* MCP: `camera_snapshot` (Draufsicht oder Rohbild, optional mit Overlay).
+* MCP: `camera_snapshot` (Draufsicht oder Rohbild, optional mit Overlay); Quiz: `ask_on_board`, `read_board_area`, `find_free_space` (`wbot/mcp_quiz.py`, `wbot/camera/board_read.py`).
 
 **UNVERIFIED an echter Hardware:** echte Webcam/OBS-Indizes und Auflösungen, Marker-Erkennung bei Raumlicht, Genauigkeit der Kreuzmessung mit echtem Stift und Objektiv.
 

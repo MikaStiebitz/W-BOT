@@ -121,6 +121,18 @@ An AI assistant (any MCP client) can **draw, show, and operate** the plotter thr
 
 **Example prompts:** "Draw a house in blue with a red roof" · "Write HELLO big in the middle" · "Show a preview first, then a dry run, then draw it" · "Draw the calibration grid in black" · "Is the plotter ready? How far along is the job?" · "Stop!" (→ `emergency_stop`).
 
+**Whiteboard quiz (needs a calibrated camera).** The assistant writes a task with an empty answer box, you answer by hand, it reads your answer with the camera. Start it with the `board_quiz` prompt or just ask:
+
+> "Let's do a maths quiz on the whiteboard: give me a task, I write the answer in the box."
+
+1. `ask_on_board(question="7 x 8 = ?")`: writes the task and draws an answer box below it, in empty space the camera found.
+2. You write the answer into the box and say "done" in the chat.
+3. `read_board_area()`: a sharp, straightened crop of the last answer box plus whether anything is written; the assistant reads your handwriting and says if it is right, then asks the next task.
+
+`find_free_space(width_mm, height_mm)` lists empty places; `read_board_area(x0, y0, x1, y1)` reads any area. The plotter cannot erase, so wipe the board when it is full. Stand aside when you say "done": a person in front of the box is reported, not read.
+
+**Existing writing.** With a calibrated camera every AI drawing is checked against what is already on the board: if it would run over it, the tool refuses with the occupied areas and an empty place nearby, and the assistant asks you whether to draw over it (`allow_overlap=true`) or move it there. The web UI gets the same data from `GET /api/camera/occupancy` (free/written cell grid and boxes) and `POST /api/camera/overlap` (does a drawing hit ink, where to move it).
+
 **Configuration** (`config/wbot.yaml`, section `mcp`, re-read on every call):
 
 | Key | Default | Meaning |
@@ -136,7 +148,7 @@ An AI assistant (any MCP client) can **draw, show, and operate** the plotter thr
 
 | Path | Content |
 |---|---|
-| `wbot/mcp_server.py`, `mcp_tools.py`, `mcp_shapes.py`, `mcp_render.py`, `mcp_mount.py` | AI control over MCP (tools, pipeline, shapes/text, PNG preview, `/mcp` mount) |
+| `wbot/mcp_server.py`, `mcp_tools.py`, `mcp_shapes.py`, `mcp_render.py`, `mcp_mount.py`, `mcp_quiz.py` | AI control over MCP (tools, pipeline, shapes/text, PNG preview, `/mcp` mount, whiteboard quiz) |
 | `wbot/config.py`, `config/wbot.yaml` | Configuration (pydantic) |
 | `wbot/kinematics.py`, `wbot/gondola.py` | True and naive belt model, pre-distortion (`Mapping`), gondola as a rigid body (tilt) |
 | `wbot/servo.py` | Angle ↔ pulse ↔ FluidNC axis, limits |
