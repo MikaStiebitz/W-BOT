@@ -11,6 +11,8 @@ All STL files are already in **print orientation**; nothing needs support materi
 | `cad/3mf/WBOT_Complete_v1.0.3mf` | **The main project: every printed part of the machine** (54 objects) on three plates, ready to slice in Bambu Studio. See below |
 | `cad/3mf/WBOT_Komplett_Duese08.3mf` | Same parts split by nozzle, part 1: everything that can go through a 0.8 mm nozzle, two plates |
 | `cad/3mf/WBOT_Komplett_Duese04.3mf` | Same parts split by nozzle, part 2: everything that needs a 0.4 mm nozzle (sliding and fit parts), one plate |
+| `cad/3mf/WBOT_Anker_Klemmbacken_H2S_Duese04.3mf` | Retrofit for the adjustable horn anchor (D-051): `03a_Anker_Basis`, 2x `03b_Klemmbacke`, `06_Trommel_oben` with access holes. One plate, 0.4 mm nozzle, PETG HF, no supports, about 2 h 10 min, 62 g. The deck in this file uses the 0.4 nozzle fits. Jaws are the tall version (11 mm) since 22.11. |
+| `cad/3mf/WBOT_Klemmbacken_hoch_H2S_Duese04.3mf` | Only the two tall clamp jaws (reprint after the first fit showed the horn sits higher than in CAD). 19 min, 4.4 g |
 | `cad/3mf/*Lochprobe*`, `*Passprobe*` | Fit tests, print these first |
 | `cad/bambu-presets/nozzle-0.8/`, `nozzle-0.4/` | Machine, process, and filament presets used for the projects |
 

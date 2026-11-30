@@ -155,7 +155,7 @@ def test_trace_pen_state_and_colour():
     up = [s for s in moves if not s.pen_down]
     down = [s for s in moves if s.pen_down]
     assert up and down
-    assert all(s.color_slot == 0 for s in up if s.x1 <= 60.01)    # first stroke: revolver at -90 deg -> slot 0
+    assert all(s.color_slot == 1 for s in up if s.x1 <= 60.01)    # first stroke: revolver at power-up = middle slot
     assert all(s.color_slot == 2 for s in down)                   # +60 deg slot while drawing the last stroke
     assert max(s.x1 for s in up) < max(s.x1 for s in down)
     assert [s.t for s in tr] == sorted(s.t for s in tr)

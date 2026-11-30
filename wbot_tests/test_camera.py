@@ -220,7 +220,37 @@ def test_motors_found_and_anchors_measured():
         assert res["patch"]["firmware"]["anchor_left"] == list(m.cfg.fw_anchor_left)
         # the drawing area that fits these motors is proposed (and applied) together with them
         x0, y0, x1, y1 = res["area"]["rect"]
-        assert 260 < x0 < 400 and 690 < x1 < 830 and res["patch"]["board"]["margin_left_mm"] == round(x0, 1)
+        assert 260 < x0 < 400 and 690 < x1 < 830 and res["area_follows"] and "board" not in res["patch"]
+        applied = svc.apply_anchors(px[0], px[1])
+        assert m.cfg.board.area_auto and abs(m.cfg.board_margins()[0] - x0) < 1     # Machine.update_config fitted it
+        m.update_config({"board": {"margin_left_mm": 111.0}})                         # a hand-set area is then left alone
+        svc.apply_anchors(px[0], px[1])
+        assert m.cfg.board_margins()[0] == 111.0 and applied["config"]["board"]["area_auto"]
+    finally:
+        svc.shutdown()
+        m.shutdown()
+
+
+def test_motors_not_found_offers_the_configured_positions(monkeypatch):
+    """No dead end: when detection finds nothing, the configured anchors are offered as draggable points."""
+    from wbot.camera import detect
+    from wbot.camera.service import CameraService
+    cam = SimCamera(Config(), seed=5)
+    cam.set_markers([{**mm, "size_mm": 60.0} for mm in MARKERS], None)
+    m = Machine(Config())
+    svc = CameraService(m)
+    svc.settings["markers"]["board"] = [{**mm, "size_mm": 60.0} for mm in MARKERS]
+    svc.use_image(cam.render((), (600.0, 400.0)))
+    try:
+        svc.calibrate_from_markers()
+        monkeypatch.setattr(detect, "find_motors", lambda *a, **k: [])
+        sug = svc.suggest_motors()
+        assert sug["found"] is False and sug["hint"]
+        assert [list(map(round, p)) for p in sug["board_points"]] == [[47, 1041], [1453, 1041]]
+        res = svc.auto_setup(pick_camera=False)
+        assert not res["errors"] and res["motors"]["found"] is False
+        assert res["motors"]["warnings"][0] == sug["hint"]
+        assert math.dist(res["motors"]["anchor_left"], (47, 1041)) < 3
     finally:
         svc.shutdown()
         m.shutdown()
@@ -446,3 +476,40 @@ def test_answer_area_is_read_and_free_space_found():
     finally:
         svc.shutdown()
         m.shutdown()
+
+
+def _sim_gondola(cfg, pen, tails=False, cap=None):
+    from wbot.camera.gondola_find import ANCHOR_Z, CAP_Z
+    cam = SimCamera(cfg, seed=3)
+    brd = np.array([[0, 0], [1500, 0], [1500, 1000], [0, 1000]], float)
+    g = BoardCamera.fit(cam.project(brd), brd, cam.size)
+    img = cam.render((), pen)
+    if tails:          # the free belt ends hang straight down from the pulleys, darker than the belts
+        for a in (cfg.geometry.anchor_left, cfg.geometry.anchor_right):
+            q = np.round(cam.project([a, (a[0], -60.0)], [ANCHOR_Z, ANCHOR_Z])).astype(np.int32)
+            cv2.line(img, tuple(map(int, q[0])), tuple(map(int, q[1])), (15, 15, 15), 4, cv2.LINE_AA)
+    if cap is not None:  # the cap of the active pen, right above the pen tip
+        c = np.round(cam.project([pen], CAP_Z)[0]).astype(int)
+        r = int(round(np.linalg.norm(cam.project([(pen[0] + 7, pen[1])], CAP_Z)[0] - c)))
+        cv2.circle(img, (int(c[0]), int(c[1])), max(r, 3), cap, -1, cv2.LINE_AA)
+    return g, img
+
+
+def test_gondola_found_despite_hanging_belt_ends():
+    from wbot.camera.gondola_find import locate
+    cfg = Config()
+    for pen in [(600.0, 400.0), (1100.0, 650.0)]:
+        g, img = _sim_gondola(cfg, pen, tails=True)
+        r = locate(cfg, g, img)
+        assert r["ok"] and math.dist(r["pen"], pen) < 15, (pen, r)
+
+
+def test_gondola_pen_cap_gives_the_fine_position():
+    from wbot.camera.gondola_find import locate
+    cfg = Config()
+    for pen in [(600.0, 400.0), (300.0, 250.0), (1100.0, 650.0)]:
+        g, img = _sim_gondola(cfg, pen, tails=True, cap=(0, 110, 240))          # orange, BGR
+        r = locate(cfg, g, img, pen_hex="#ef6c00")
+        assert r["ok"] and r["method"] == "pen cap" and math.dist(r["pen"], pen) < 2.0, (pen, r)
+        r = locate(cfg, g, img, pen_hex="#1565c0")                               # blue pen active: no blue cap
+        assert r["method"] == "belts"

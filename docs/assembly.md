@@ -101,7 +101,7 @@ Three things are set once: the servo angles in `config/wbot.yaml`, the flushness
 - **Pen servo direction.** If your servo turns the other way, swap the two values (up −44, down 44) and re-seat the horn. The crank may swing to either side.
 - **Real servo travel.** The crank must visibly make a quarter turn between "up" and "down". If it turns only about 45°, the 5.56 µs/° assumption is wrong and the pulse window has to be twice as wide.
 - **Revolver window.** If the window is still ±90, servo A drives against the stop at power-on. Nothing breaks, but the servo gets warm. Set the window before the first run with the drum installed.
-- **Servo A horn.** Mount the double-arm horn so it is parallel to the long servo side at A90. The spline indexes in 17° steps; trim the rest with the slot values until the middle driver pin sits centered on the pad.
+- **Servo A horn.** Mount the double-arm horn so it is parallel to the long servo side at A90. The spline indexes in 17° steps; trim the rest with `servos.revolver.trim_deg` (D-049) until the middle driver pin sits centered on the pad. Software trim is good for about +-15 deg; for anything else use the adjustable horn anchor (D-050): drum zero is then set mechanically from the front, no disassembly.
 - **Colour order.** Which colour writes at A30 and which at A150 depends on your servo's direction. Just insert the pens accordingly.
 - **Pad flush.** Drive "pen up" and lay a ruler over ring and pad. If the pad is lower than the ring, use a longer connecting rod (14.15 or 14.30); if higher, a shorter one (13.85 or 13.70). Target: at most 0.15 mm step.
 - **Pen height.** Use the 5 mm gauge as in step G. If a line is too faint, set the pen 0.5–1 mm lower. The carriage has 1.5 mm of reserve to the hard stop.

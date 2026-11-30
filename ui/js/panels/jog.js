@@ -1,11 +1,10 @@
 // Move tab: jog pad, go to, park, pen, position reference.
-import { h, fmt, isTyping, lsSet } from '../util.js';
+import { h, fmt, isTyping, lsSet, ApiError } from '../util.js';
 import { icon } from '../icons.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
-import { run, gate, toast } from '../ui.js';
-import { ApiError } from '../util.js';
-import { numField, segmented, swatch } from '../widgets.js';
+import { run, gate, toast, confirmDialog } from '../ui.js';
+import { numField, segmented } from '../widgets.js';
 import { caps } from '../caps.js';
 
 const STEPS = [1, 5, 10, 50, 100];
@@ -43,11 +42,21 @@ export function mountJog(root) {
     rx.input.value = String(b[0]); ry.input.value = String(b[1]);
     await setRef(b[0], b[1]);
   }));
+  const writeBtn = h('button', { class: 'btn', type: 'button', title: 'Stores this position in the board config over USB and restarts the board' }, icon('target'), 'Write position to the board');
+  writeBtn.addEventListener('click', () => run(writeBtn, async () => {
+    const x = rx.get(), y = ry.get();
+    if (x == null || y == null) { toast('Enter the gondola X and Y.', 'error'); return; }
+    const ok = await confirmDialog({ title: 'Write the position to the board?', text: `The board config is rewritten over USB so the gondola at X ${fmt(x, 0)} · Y ${fmt(y, 0)} mm is its power-up position, then the board restarts and reconnects (about 40 seconds). Nothing moves. Make sure the gondola really hangs there.`, ok: 'Write and restart' });
+    if (!ok) return;
+    refErr.hidden = true;
+    try { await api.referenceToBoard(x, y); toast('Position written to the board and set.', 'ok'); }
+    catch (e) { if (e instanceof ApiError) { refErr.textContent = e.message; refErr.hidden = false; } throw e; }
+  }));
   const refSect = sect(null,
     refState,
     h('p', { class: 'muted', style: { fontSize: '14px' } }, 'After power-on or reset the firmware assumes the gondola is at its origin. Tell it where the gondola really is.'),
     bootBtn,
-    h('div', { class: 'grid2' }, rx.el, ry.el), presets, refBtn, refErr, refNote);
+    h('div', { class: 'grid2' }, rx.el, ry.el), presets, refBtn, writeBtn, refErr, refNote);
 
   /* ---------- Jog ---------- */
   const stepSeg = segmented({ label: 'Step size', value: store.get('step'), fill: true,
@@ -103,7 +112,6 @@ export function mountJog(root) {
   const downBtn = h('button', { class: 'btn', type: 'button' }, icon('down'), 'Pen down');
   upBtn.addEventListener('click', () => run(upBtn, () => api.pen('up')));
   downBtn.addEventListener('click', () => run(downBtn, () => api.pen('down')));
-  const colorWrap = h('div', { class: 'grid3' });
   const penNote = note();
   const penSect = sect('Pen', h('div', { class: 'grid2' }, upBtn, downBtn), penNote);
 
@@ -112,7 +120,7 @@ export function mountJog(root) {
   root.append(jogSect, goSect, penSect, refBox);
 
   /* ---------- Update ---------- */
-  let colorSig = '', inited = false;
+  let inited = false;
   function update() {
     const s = store.get('state'), cfg = store.get('config'), c = caps(s, store.get('job'));
     if (cfg && !inited) {
@@ -140,7 +148,7 @@ export function mountJog(root) {
     const bp = ref?.boot_physical ?? [0, 0], bl = `Use boot position (${fmt(bp[0], 0)} | ${fmt(bp[1], 0)})`;
     if (bootBtn._lbl !== bl) { bootBtn._lbl = bl; bootBtn.replaceChildren(icon('home'), bl); }
     bootBtn.classList.toggle('primary', !ref?.set);
-    gate(refBtn, c.move); gate(bootBtn, c.move); refNote.textContent = c.move;
+    gate(refBtn, c.move); gate(bootBtn, c.move); gate(writeBtn, c.move); refNote.textContent = c.move;
 
     stepSeg.set(store.get('step'));
     [bUp, bDn, bL, bR].forEach((b) => gate(b, c.move));
@@ -157,20 +165,6 @@ export function mountJog(root) {
     gate(upBtn, c.servo); gate(downBtn, c.servo);
     upBtn.setAttribute('aria-pressed', String(!!(c.connected && s.pen?.up)));
     downBtn.setAttribute('aria-pressed', String(!!(c.connected && s.pen && !s.pen.up)));
-    const colors = cfg?.colors ?? [];
-    const sig = JSON.stringify(colors);
-    if (sig !== colorSig) {
-      colorSig = sig;
-      colorWrap.replaceChildren(...colors.map((col, i) => {
-        const b = h('button', { class: 'btn color-btn', type: 'button', dataset: { slot: i + 1 } }, swatch(col.hex), h('span', { class: 'nm' }, `${i + 1} · ${col.name}`));
-        b.addEventListener('click', () => run(b, () => api.revolver({ slot: i + 1 })));
-        return b;
-      }));
-    }
-    [...colorWrap.children].forEach((b) => {
-      gate(b, c.servo);
-      b.setAttribute('aria-pressed', String(c.connected && s.revolver?.slot === Number(b.dataset.slot)));
-    });
     penNote.textContent = c.servo;
   }
   store.on(['state', 'config', 'job', 'step'], update, { immediate: true });
@@ -178,7 +172,7 @@ export function mountJog(root) {
   /* ---------- Keyboard ---------- */
   window.addEventListener('keydown', (e) => {
     if (store.get('tab') !== 'fahren' || e.repeat || e.altKey || e.ctrlKey || e.metaKey || isTyping(e.target)) return;
-    if (e.target.closest?.('dialog')) return;
+    if (e.defaultPrevented || e.target.closest?.('dialog, [role="tablist"], [role="slider"], input[type="range"], select')) return;
     const m = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
     if (!m) return;
     e.preventDefault();

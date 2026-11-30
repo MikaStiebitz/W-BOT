@@ -194,7 +194,10 @@ class AutoCalibration:
                 time.sleep(0.3)
                 self._wait_job()
             x0, y0, x1, y1 = self.m.cfg.safe_rect()
-            spots = [(x0 + 0.12 * (x1 - x0), y1), (x0 + 0.88 * (x1 - x0), y1)]
+            # aside, but never to the very top: there the belts are flattest and the gondola tilts
+            ys = y0 + 0.85 * (y1 - y0)
+            spots = [(x0 + 0.12 * (x1 - x0), ys), (x0 + 0.88 * (x1 - x0), ys)]
+            spots = [s if self.m.cfg.belts_steep_enough([s])[0] else (s[0], y0 + 0.6 * (y1 - y0)) for s in spots]
             views = []
             for i, (sx, sy) in enumerate(spots):
                 self._set(state="measuring", step=f"Moving the gondola aside ({i + 1}/2)", progress=0.7 + 0.1 * i)

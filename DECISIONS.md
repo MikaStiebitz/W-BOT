@@ -1120,3 +1120,237 @@ which escaped as a bare `uncertainty must be a fraction below 1.0` from a
 dataclass validator. An uncertainty is a fraction of the speed, so it cannot
 reach 1.0; it is now capped and reported as "these readings disagree", which
 is the actual finding.
+
+## D-049 — The revolver booted at the end of its window; zero is now trimmable
+
+`servos.revolver.axis_min` was 0 with a 132 degree axis, so axis 0 - where FluidNC
+drives a servo at power-up (D-032) - was `min_pulse_us`, the -66 degree end of the
+window. The pen servo had been centred in D-032; the revolver was missed. Every
+power-up the drum swung to the end next to slot 0, not to the middle slot. The
+emulator test even asserted it (`A axis 0 = fw_min_us`).
+
+Fixed: `axis_min = -66`, so axis 0 = angle 0 = middle slot. `ServoSpec` now refuses a
+config whose axis 0 is not the middle (within 1 degree).
+
+New `trim_deg` (both servos): the servo angle from its own 1500 us centre at which the
+mechanism stands in its middle. `pulse(angle) = center_us + us_per_deg * (angle + trim_deg)`.
+It shifts the whole pulse window and therefore the power-up pulse, so a horn glued a few
+degrees off needs no reprint. Limit +-30 degrees; beyond that re-seat the horn on another
+spline tooth (17 degree steps). Changing it changes `min/max_pulse_us`: regenerate and
+upload the firmware config (`wbot firmware-config`), the axis values stay the same.
+
+## D-050 — Adjustable horn anchor: disc clamped from the front
+
+The first idea (printed anchor variants with a rotated slot) was dropped: every change of the zero meant
+taking the gondola apart. Replaced by `part_anker_basis()` + `part_anker_scheibe()` in
+`cad/source/gondola_v2_fusion.py`:
+
+* Base (fixed, on the journal tongue as before) carries a guide boss and two M3 nuts.
+* Disc (R 18.5, 5 mm) holds the horn in the usual tapered slot, plus crush ribs (0.2 mm) on the slot walls:
+  the horn sits without play but keeps its 0.3 mm axial float, so the clamp never loads the servo shaft.
+* Two M3x8 through arc slots (+-25 deg) clamp the disc to the base. The heads sit under two 8 mm holes
+  in the upper drum cover (`ACCESS_HOLES`, local y = +-14.5), so a long 2.5 mm hex key reaches them from
+  the front when the drum is in the middle.
+* Zeroing: loosen, pen down (middle driver pin in the park ring gap pins the drum exactly), `G1 A0`
+  (servo centre, the disc follows the servo), tighten.
+
+Collision-checked against the drum at -70..+70 deg and the tool path: no overlap (only the crush ribs touch the
+reference horn, as intended). Not printed or tested on the machine yet. STLs: `cad/stl/gondola/anker_verstellbar/`,
+`export_anker_set()` regenerates them.
+
+Update 2026-11-22 (later): the adjustable anchor is now the default in `cad/source/gondola_v2_fusion.py` (`build()` creates `03a_Anker_Basis` + `03b_Anker_Scheibe`, `ACCESS_HOLES = True`) and is in the Fusion file from version v24 on. It was inserted with `commit_anker()`, which only swaps the anchor and the upper drum deck; `commit()` would rebuild the whole gondola and lose the moved belt arm. `cad/stl/gondola/` still holds the old `03_Hornanker_*` and `06_Trommel_oben` STLs; the new ones are in `cad/stl/gondola/anker_verstellbar/`.
+
+## D-051 — Horn clamp: two rocker jaws instead of a disc with crush ribs
+
+2026-11-22. Mika rejected D-050's disc: the horn only sat in a slot with crush ribs ("nur draufgesteckt"), and his real
+horn does not match the CAD width, so the play would stay. Reviewing the model also showed a real flaw: the nut pockets
+of the disc screws were open towards the disc, so the screws would have clamped the disc against the nuts, not onto the
+base.
+
+New design (`part_anker_basis`, `part_klemmbacke`, `ref_schrauben_anker`): the base has a 90 degree ring groove
+(r 16) on top and two nut pockets from below. Two identical half-disc jaws each stand with two V noses (at +-18 degrees)
+in the groove. One M3x8 per jaw sits between the noses and the horn (r 12). Tightening it rocks the jaw about the noses
+and swings the flank at horn height inwards against the horn arm (lever 3.2 mm : 5.6 mm). Range about +-0.5 mm per side
+(+-5 degrees of tilt). The groove runs all the way round, so the same two screws lock the angle (+-20 degrees). No floor
+under the horn, so the jaws never load the servo shaft axially.
+
+Rejected on the way: a cone/collet seat for the jaws (a rigid half cone cannot move down in a cone seat, and with PETG
+friction the wedge can jam), and any design wider than r 18.7 (the pen carriages come to r 19.45).
+
+Consequences: clamp screws moved from r 14.5 to r 12, so the access holes in `06_Trommel_oben` moved too (diameter 7,
+they notch the servo box wall by 1.2 mm, 2.0 mm remain). Base and jaws print upside down without supports. In Fusion
+from v25 on, including `REF_Schrauben_Anker`. Collision check clean. Not printed or tested.
+
+## D-052 — Motor positions, pulley and drawing area change together
+
+2026-11-22. After the rebuild (Motorhalter V4: motors at (47 | 1046) and (1453 | 1046), 20-tooth pulleys = 80 steps/mm)
+the host kept stale numbers: the radius of the old 40T pulley, a drawing area computed for wrong camera-measured anchors
+(X 320..780), and firmware anchors frozen at the old (47 | 1041). The Setup step then refused the gondola position
+("18 points of the drawing area cannot be reached") and the area never followed a hand-typed motor position.
+
+* `Machine.update_config` derives what follows from a patch (`config.derive_patch`): a new pulley (teeth / belt pitch)
+  without an explicit radius sets the pitch radius (20T = 6.366 mm).
+* `board.area_auto` (default true): the margins are recomputed from the motor positions (`drawarea.suggest_area`)
+  whenever anchors, pulley, gondola geometry or board size change. A hand-typed margin switches it off; `POST /api/drawing-area/fit`
+  ("Fit to the motors now") fits and switches it on again. The camera's "apply anchors" no longer writes margins itself.
+* Firmware anchors stay frozen at what is flashed on the board (the host compensates). They are visible and releasable in
+  More → Settings; after uploading a fresh firmware config, switch on "The firmware config uses the real motor positions".
+  `config/wbot.yaml` was released (null) because the 80 steps/mm need a new upload anyway.
+* "Motors not found" is no longer a dead end: the two points start on the configured positions (`found: false`), and Setup has
+  a Motor positions box to type them in.
+* Not a bug but worth knowing: on 2026-11-22 the camera saw the motors at about (190 | 1010) and (1405 | 1010), not at the
+  CAD positions. Check with a tape measure which one is true; the config follows whatever is entered.
+
+**Update D-051, 22.11.2026 (after the first print and fit):** Mika reported that the jaws do not grip: the real horn sits at the upper edge of the jaws, i.e. roughly 2 mm higher than in CAD (cause not yet known; candidates are the servo sitting high in its box, the upper deck not fully seated, or a servo clone with different dimensions). The horn is screwed to the servo, so the jaws have to come up. Change: `Z_JT` 66.0 -> 69.5 (jaw 11 mm instead of 7.5 mm tall), clamp flank over the full height, lead-in step only in the top 0.4 mm, and a 45 degree funnel around the axis (`JAW_CONE`, flank height = 58.3 + r) so the jaw stays clear of the servo turret (r 5.9 from z 67.4, plus the secondary boss up to r ~8.7) even if the servo sits at its CAD height, and still prints upside down without supports. A horn between the CAD height and about 5 mm above it is gripped; a high horn is gripped near the arm tips (r 9..13.5). Checked: `check()` clean, jaws tilted +-5 degrees against servo, deck, base. Only the two jaws need reprinting (`cad/3mf/WBOT_Klemmbacken_hoch_H2S_Duese04.3mf`, 19 min, 4.4 g). Fusion v27. Not printed or tested yet.
+
+## D-053 — Servo calibration page; the servo window is the limit, and it lives on the board
+
+2026-11-22. Mika typed 77 degrees for the pen-up angle and "it was not taken over": the pen servo window is +-44 deg
+(1256..1744 us), the board clamps to it (D-031) and the host refused anything beyond. The old panel clamped the typed value
+silently. New page `/servo/` (`ui/servo/`): no board view, one card per servo with the current angle, a bar showing the
+window, the up/down angles and slots, go-to-angle / pulse, the colour change, and the editable window (swing each side,
+zero trim, centre, us per degree). A value outside the saved window is said so, with a button that sets the swing; saving
+writes the config. Changing the window needs a new firmware config on the board: `GET /api/firmware-check` (read-only
+`$CD`) compares the board with the host and the page shows the differences. `ServoSpec` now refuses a pulse window outside
+500..2500 us. The firmware upload itself is still manual (download config.yaml in the page or More -> Settings).
+
+
+## D-054 — Revolver servo A becomes a DS3218MG on top of the drum deck
+
+2026-11-22. The MG90S in the drum box cannot turn the drum against the three 0.3x4x20 pen springs (about 1.8 kg cm stall,
+estimated need 0.6 to 1.2 kg cm plus binding; a gear stage gains at most 1.36 because the servo has 180 deg and the drum
+needs 132). Mika wants to keep the springs and has a DS3218MG (40 x 20 mm, 25T, about 20 kg cm) and a plastic double-arm
+horn for it. Decision: the big servo sits on top of the upper drum deck, shaft towards the board, and drives the drum through
+a printed shaft that ends in the existing clamp jaws. Box, anchor base, jaws, deck and springs stay as printed.
+
+* `27_Servotraeger` (rotates with the drum): two feet in the MG90S box, fixed with its 2x M2x8 into the existing nuts; two
+  posts carry the servo tabs (4x M4x16 + nut in side slots, groove for the tab rib); channels for the M2 driver and for the
+  2.5 mm key to the jaw screws. Printed upside down, supports from the bed only.
+* `28_Antriebswelle` (fixed): hollow shaft. The horn, both arms cut to 10 mm from the centre (the post next to the servo
+  nose runs at r 11.75 around the axis), lies in a V groove (45 deg flanks, tapered in plan so the arm ends carry) in the
+  flange. ONE M3x8 goes from below through the bore (r 3.1, conical seat) and the horn into the servo shaft and wedges the
+  arms into the groove: no backlash, tolerant of the real arm width (6 to 10 mm at the cut). The lower end is a blade with the
+  nominal width of the MG90S horn (long arm 14 mm, short arm 6 mm), clamped by the jaws as before. Printed standing, blade on
+  the bed, with brim.
+* The height of the real horn above the servo is not known (assumed 7.5 mm from case face to the outer face). The shaft may
+  therefore hang `FLOAT` = 3 mm higher or lower than modelled; blade, neck, flange cone and the funnel in the carrier are
+  laid out for it. Control dimension for Mika: tab face to blade end 65.4 +-3 mm.
+* Servo dimensions from the drawing in the ANNIMOS/DSSERVO DS3218MG datasheet (40 x 20, tabs 54.5, holes 49.5 x 10, bottom
+  to tab 24.5, bottom to case face 37.2); tab thickness 3.0 and rib scaled from the drawing.
+* Generator `cad/source/revolver_servo_gross_fusion.py` (loads `gondola_v2_fusion.py`); `check(dz=...)` is clean for the
+  drum at -70..+70 deg and the shaft at 0 and +-3 mm. STL `cad/stl/servo_gross/`, print file
+  `cad/3mf/WBOT_Servo_gross_DS3218_H2S_Duese04.3mf` (1 h 26 min, 23 g). In Fusion: components `27_Servotraeger`,
+  `28_Antriebswelle`, `REF_Servo_A_gross`, `REF_Horn_A_gross`, `REF_Schrauben_Traeger`, `REF_Schraube_Welle`; the MG90S
+  references are only hidden.
+* Consequences: servo bottom at z 156 (pens reach 145), about 70 g more far from the board (more tilt). The DS3218MG has a
+  different travel per microsecond (270 deg type about 7.4 us/deg, 180 deg type about 11.1; MG90S was 5.56): host config and
+  the firmware window for A have to be re-set. Stall current 1.5 to 2 A at 5 V, may need its own 5 V supply.
+* Not printed or tested yet.
+
+## D-055 — The big servo floats; the drive shaft stands on the anchor base
+
+2026-11-23. First fit of D-054: the drum did not turn at all, the servo pried the jaws open instead. With the jaws loose the
+drum turns easily by hand but wobbles, because it runs on a single 608. Cause: the drive was over-constrained. The servo was
+bolted rigidly to the drum and the shaft clamped rigidly in the jaws, so every offset between servo axis and drum axis had to
+be forced through the wobbling drum. In addition the rocker jaws move mostly downwards while they close (about 1.8 mm down
+per mm inwards); the blade hung 2.3 mm above the base, so the jaws pulled shaft, servo and drum towards the board. Mika's own
+suspicion, the blade not sitting on the base, was right.
+
+* `28_Antriebswelle` v2: the blade stands on the anchor base (z 60.1) and is 10.4 mm high, 1 mm above the jaw tops, so the
+  jaws clamp over their full flank and pull the blade onto the base, not the drum. A counterbore (r 3.5, 0.9 deep) clears the
+  head of the base's M3x20. Shaft 3.8 mm longer, everything from the flange cone upwards unchanged. 42 min, 5 g.
+* The servo floats: it sits only on the shaft, the tabs hover `HOVER` = 1.5 mm above the posts (0.6 to 3.0 mm for a horn
+  height error of 0 to -2.4 mm; above +0.6 the tabs rest and the blade stays up to 0.4 mm short of the base). The two M4 next
+  to the servo shaft are removed. The two M4 at the far end stay loose and only stop the servo body from turning (torque arm
+  at r 35 mm, about +-0.4 deg play in a 4.5 mm tab hole). `27_Servotraeger` is unchanged and not reprinted.
+* Rejected: an Oldham coupling inside the servo box (r below 5.6 mm gives 2 to 3 deg backlash and weak prongs around the
+  bore, blind assembly, three parts).
+* Generator: all heights are for "tabs resting, horn error 0"; `pose(dz)` gives the real lift of shaft and servo, and
+  `check(dz)`, `export_preview()` and `commit()` use it. Clean for dz -2.4, -0.9, 0 and +1.0. Print file
+  `cad/3mf/WBOT_Antriebswelle_v2_H2S_Duese04.3mf`, pictures `cad/preview/Welle_v2_*.png`.
+* Open: Mika tests the floating servo first with the old shaft (zip ties under the tabs while clamping the jaws). The loose M4
+  can work themselves out; secure them with a drop of thread locker once it runs. Not printed or tested yet.
+
+## D-056 — Drive shaft v3: 2 mm longer, flange becomes a journal in the servo carrier
+
+2026-11-23. D-055 (shaft v2, floating servo) was printed and fitted and changed nothing: with the jaws tight the drum is
+blocked and the servo pries the jaws open, also without the springs; with the jaws slightly loose the servo turns the drum.
+Most likely cause, derived from Mika's measurement and not yet confirmed by a test: he sees about 2 mm between the flange cone
+and the carrier funnel. With the blade standing on the base as designed it would be 4.0 mm (and 1.5 mm of air under the servo
+tabs); with the servo resting on the posts it is 2.5 mm. So the servo rests: the drum deck and the carrier sit about 2 mm
+higher than in CAD (`DECK_UP`, consistent with the MG90S horn that sat 2 mm "too high" on 2026-11-22, D-051). The jaws pull
+the blade down while closing and press the servo onto the posts, which is the rigid D-054 situation again. Second flaw of
+D-055, independent of the height: the one-sided torque arm (two M4 at u = -34.75) pushes the shaft sideways with T / 35 mm at
+the horn, exactly across the blade, the soft direction of the rocker jaws (they pinch along a line at their top edge), and it
+tilts the drum on its single 608. In the model the first contact of a tilted drum is the underside of the fixed anchor base
+(z 54.3, r 18.7) on the lower drum plate (z 54.0) at about 1 degree.
+
+* `28_Antriebswelle` v3 is 2.0 mm longer, so the blade stands on the base and the servo hovers `HOVER` = 1.5 mm for the
+  estimated deck height (0.8 to 2.2 mm for a deck 2.7 to 1.3 mm above CAD).
+* The flange is now a journal collar (`J_R` = 11.4, 3.9 mm high) that runs in the cylindrical part of the existing carrier
+  funnel (r 11.7, wall on four arcs: +-64 deg around +u, 18 to 64 deg either side of -u). Radial play 0.3 mm along u, 0.33 to
+  0.4 mm along v. The side force of the torque arm goes from the collar straight back into the carrier, no longer down the
+  shaft into the jaws, and the drum gets a second bearing 62 mm above the 608. The cone below the collar stays
+  `J_CONE_CL` = 1.2 mm above the funnel cone; it must not rest, the height chain is only known to +-0.7 mm.
+* Two notches (`J_KEY`, r 2.2 at v = +-12) in the collar let the 2.5 mm key through to the jaw screws; the shaft is fixed, so
+  they stay above the screws. The carrier has windows there anyway.
+* `27_Servotraeger` unchanged and not reprinted. Rejected: bearing shells inside the servo box (cannot be inserted, the
+  carrier hole is smaller than the box), a loose bearing ring on the old flange (the horn arm corners at r 10.8 leave no
+  land), resting the flange cone in the funnel (needs the height to 0.15 mm).
+* Generator: `pose(dz, deck)` and `check(dz, deck)` take the deck offset; `journal()` derives the collar from the carrier
+  funnel. Clean for deck 0, 1.3, 2.0, 2.7 at dz -0.9 and for dz 0 at deck 2.0. The Fusion model (v32) keeps the deck at CAD
+  height, so the servo hovers 3.5 mm there. Print file `cad/3mf/WBOT_Antriebswelle_v3_H2S_Duese04.3mf` (45 min, 6 g),
+  pictures `cad/preview/Welle_v3_Schnitt.png` and `Welle_v3_Lagerbund.png` (drawn with the deck raised 2 mm).
+* Open: result of the fit; the zip-tie test with v2 (ties under the tabs while clamping, then pulled out) would confirm the
+  height cause without a print; why the deck sits 2 mm high and whether to move it in the model; jaw screw length
+  (only M3x8 fits, tip 0.9 mm above the lower drum plate).
+
+## D-057 — Stepped blade (shaft v3b): the existing rocker jaws grip the foot of the blade
+
+2026-11-23. Mika suspects the jaws themselves, and the geometry agrees. A jaw (`03b`) rocks about the line through its two
+noses (x 15.2, z 58.5); its M3x8 sits only 3.2 mm inside that line. If the flank touches the blade at its top edge (z 69.5,
+11 mm above the rocking line), a flank force of about 0.4 x screw force is enough to lever the jaw open (friction 0.2 to 0.3
+included). If the jaw touches with its lower edge (z about 62.6, 4.1 mm above the line), the contact point has to slide almost
+straight up the blade to open, and with friction the jaw holds 2 to 13 x screw force. With a blade of nominal width over the
+full height, which edge touches is left to print tolerance.
+
+* `28_Antriebswelle` v3b = v3 (D-056) with a stepped blade: foot (z 60.9 to 64.0) 0.2 mm per side wider than nominal
+  (`BL_FOOT`), blade above it 0.15 mm per side narrower (`BL_UPPER`). The jaws then sit tilted 3.0 deg outwards (`JAW_TILT`,
+  found in the model: no intersection from 3.0 deg) and touch only the foot at z 62.6; 0.7 mm of air at the top. Closing still
+  drags the blade down onto the base, now with the better lever.
+* Jaws, base and drum stay; nothing to open. In Fusion (v33) the two jaws are placed tilted (`jaws_tilted()`), and `check()`
+  tests them against all rotating parts: clean.
+* Not done: new form-fit jaws (flat seated, closed slot). They need the drum opened; only if v3b is not enough.
+* Print file `cad/3mf/WBOT_Antriebswelle_v3b_H2S_Duese04.3mf` (45 min, 6 g), picture `Welle_v3b_Stufenblatt.png`.
+  Supersedes the v3 file. Result of the fit is open.
+
+## D-058 — One-piece wedge socket (03c) replaces the rocker jaws; shaft v4 may swing in it
+
+2026-11-23. v3 and v3b did not help: with tight jaws the drum jams, with loose jaws it turns (wobbly). Mika: the jaws give
+way and get pushed up; redesign them. Two faults sat in the jaws: (1) they are levers and open under load (D-057); (2) clamped
+tight they hold the shaft exactly as it happened to stand while tightening (tilted, offset), while the carrier guides the
+shaft at the top as well (journal collar, tab screws). Two rigid guides 50 mm apart never line up; that is why loose jaws
+work. D-055 to D-057 each kept the rigid clamp. A rigid full-flank wedge seat was considered and dropped for the same reason
+(pitch of a wedge seat follows width tolerance times 4.7).
+
+* `03c_Keilfassung` (new, replaces both `03b_Klemmbacke`): one disc r 18.2, z 60.5 to 69.5, on the existing base `03a`. A
+  360 deg nose sits on the flanks of the base's 90 deg ring groove (centres itself, 0.4 mm air to the base top); the same two
+  M3x8 in the same +-20 deg arc slots at v = +-12 clamp it into the base nuts (zeroing from outside as before). Closed slot
+  with 12 deg flanks per side, wider at the top (half width 2.70 at z 65.5), hole r 4.75 for the neck. Flank forces press
+  the disc down; the slot cannot spread. Printed upside down, no supports.
+* `28_Antriebswelle` v4: blade is a crowned wedge (flank radius 30 mm, touches on a line at z 65.5). It carries at two short
+  places only: A = end of the long arm (u -14.0 to -9.8), no play; B = short arm (u 4.2 to 6.0), 0.08 mm air per side. In
+  between 0.2 mm relief. So the socket holds rotation, centre and height and lets the shaft swing: model check clean up to
+  +-1.5 deg across and +-1.0 deg along the blade, rotational play about +-0.3 deg (0.1 mm at the pens). The top is located
+  by the carrier (collar r 11.4 in the funnel r 11.7). The blade no longer stands on the base: 1.4 mm air (`SEAT_GAP`), the
+  wedge sets the height; +-0.15 mm width error per side moves the seat +-0.7 mm (`SEAT_TOL`). Neck r 4.5 (wall 1.4 instead
+  of 0.9), no counterbore. `HOVER` 1.8 nominal (0.4 to 3.2), cone under the collar 2.0 above the funnel cone (0.6 worst).
+* Tab screws: all four M4 again, none tight. Beside the shaft: head to the tab, then half a turn back (stop upwards).
+  Far end: 1.5 turns back (torque arm only). `M4_AIR`.
+* `check(dz, deck, seat)`: clean for deck 0 / 1.3 / 2.0 / 2.7 and seat -0.7 / 0 / +0.7. Fusion v34: `03b_Klemmbacke`
+  removed, `03c_Keilfassung` added. Needs the drum opened once.
+* Print file `cad/3mf/WBOT_Keilfassung_Welle_v4_H2S_Duese04.3mf` (both parts, 52 min, 12 g, sliced without warnings).
+  Pictures `cad/preview/Keilfassung_Schnitt_quer.png`, `Keilfassung_Schnitt_laengs.png`, `Keilfassung_von_oben.png`.
+  Supersedes the v3b file. Result of the fit is open.
+* If it still jams with the socket: the cause is not the anchor. Next test without printing: take the servo and shaft out
+  and turn the drum by hand (bearing, springs, pens).

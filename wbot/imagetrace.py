@@ -13,7 +13,6 @@ Tracing modes:
 from __future__ import annotations
 
 import io
-import math
 from dataclasses import dataclass, field, replace
 
 import numpy as np
@@ -36,10 +35,13 @@ class TraceOptions:
     detail: int = 50                 # 0..100: working resolution and path precision
     invert: bool = False             # light ink on a dark background
     use_pen_colors: bool = False     # one layer per pen colour instead of a single dark layer
+    colors: int = 0                  # multicolour: how many pens to use (0 = all), the best-fitting ones
+    pen_slots: list[int] | None = None   # multicolour: pens allowed (None = every configured pen)
     pen: int = 0                     # pen slot for the single-layer case
     threshold: int | None = None     # 0..255 darkness cut-off, None = automatic
     shade: bool = False              # photo mode: hatch dark areas
     fit_rect: tuple[float, float, float, float] | None = None
+    crop: tuple[float, float, float, float] | None = None   # keep only this part: (x0, y0, x1, y1) as fractions 0..1 of the image
     pen_widths_mm: list[float] = field(default_factory=lambda: [2.0, 2.0, 2.0])
 
 
@@ -79,9 +81,15 @@ def decode(data: bytes):
     return np.asarray(im.convert("RGB"), dtype=np.uint8)
 
 
-def colorsys_hsv(c: tuple[int, int, int]) -> tuple[float, float, float]:
-    import colorsys
-    return colorsys.rgb_to_hsv(c[0] / 255, c[1] / 255, c[2] / 255)
+def crop_rgb(rgb: np.ndarray, crop) -> np.ndarray:
+    """Part of the image inside ``crop`` = (x0, y0, x1, y1) as fractions of width and height."""
+    x0, y0, x1, y1 = (min(max(float(v), 0.0), 1.0) for v in crop)
+    h, w = rgb.shape[:2]
+    a, b = int(round(min(x0, x1) * w)), int(round(max(x0, x1) * w))
+    c, d = int(round(min(y0, y1) * h)), int(round(max(y0, y1) * h))
+    if b - a < 8 or d - c < 8:
+        raise ImageError("The crop area is too small.")
+    return rgb[c:d, a:b]
 
 
 def _hex_rgb(h: str) -> tuple[int, int, int]:
@@ -95,7 +103,8 @@ def _hex_rgb(h: str) -> tuple[int, int, int]:
 
 
 # ------------------------------------------------------------------------------ layers
-def _layers(rgb: np.ndarray, opts: TraceOptions, pens: list[tuple[int, int, int]]) -> list[tuple[int, np.ndarray]]:
+def _layers(rgb: np.ndarray, opts: TraceOptions, pens: list[tuple[int, int, int]],
+            slots: list[int] | None = None) -> list[tuple[int, np.ndarray]]:
     """-> [(pen slot, bool mask of ink)]"""
     cv2, *_ = _imports()
     img = cv2.GaussianBlur(rgb, (3, 3), 0)
@@ -103,28 +112,8 @@ def _layers(rgb: np.ndarray, opts: TraceOptions, pens: list[tuple[int, int, int]
         img = 255 - img
     gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
     if opts.use_pen_colors and len(pens) > 0:
-        hsv = cv2.cvtColor(img, cv2.COLOR_RGB2HSV_FULL).astype(np.float32)
-        hue, sat, val = hsv[..., 0] * (2 * math.pi / 255), hsv[..., 1] / 255, hsv[..., 2] / 255
-        ink = np.maximum(1 - val, sat * 0.9 * (val > 0.25)) > 0.42           # dark or clearly coloured
-        pens_hsv = [colorsys_hsv(c) for c in pens]
-        neutral = [i for i, (_, sv, _) in enumerate(pens_hsv) if sv < 0.3]
-        coloured = [i for i in range(len(pens)) if i not in neutral]
-        best = np.full(gray.shape, -1, dtype=np.int32)
-        gray_px = sat < 0.3
-        if neutral:
-            best[gray_px] = min(neutral, key=lambda i: pens_hsv[i][2])           # darkest neutral pen
-        if coloured:
-            dist = np.stack([np.abs(np.angle(np.exp(1j * (hue - pens_hsv[i][0] * 2 * math.pi)))) for i in coloured])
-            pick = np.array(coloured)[dist.argmin(axis=0)]
-            best[~gray_px] = pick[~gray_px]
-        elif neutral:
-            best[~gray_px] = min(neutral, key=lambda i: pens_hsv[i][2])
-        out = []
-        for i in range(len(pens)):
-            m = ink & (best == i)
-            if m.any():
-                out.append((i, m))
-        return out
+        from .imagecolors import pen_layers
+        return pen_layers(cv2, img, pens, slots if slots is not None else list(range(len(pens))))
     if opts.threshold is not None:
         cut = float(opts.threshold)
     else:
@@ -284,10 +273,12 @@ def trace_image(data: bytes | np.ndarray, cfg: Config, opts: TraceOptions | None
         raise ImageError(f"Unknown mode '{opts.mode}'.")
     cv2, skeletonize, *_ = _imports()
     rgb = decode(data) if isinstance(data, (bytes, bytearray)) else data
+    if opts.crop is not None:
+        rgb = crop_rgb(rgb, opts.crop)
     h0, w0 = rgb.shape[:2]
     if min(h0, w0) < 8:
         raise ImageError("The image is too small.")
-    if opts.mode == "auto" and not opts.use_pen_colors:
+    if opts.mode == "auto":
         from .imagetrace_edges import looks_like_photo
         if looks_like_photo(cv2, rgb):
             opts = replace(opts, mode="photo")
@@ -307,12 +298,20 @@ def trace_image(data: bytes | np.ndarray, cfg: Config, opts: TraceOptions | None
     oy = rect[1] + (rh - h * s) / 2
 
     pens = [_hex_rgb(c.hex) for c in cfg.colors]
+    multi = opts.use_pen_colors and len(pens) > 0
+    palette: list[int] | None = None
+    if multi:
+        from .imagecolors import choose_pens
+        allowed = sorted({s for s in (opts.pen_slots if opts.pen_slots is not None else range(len(pens)))
+                          if 0 <= s < len(pens)}) or list(range(len(pens)))
+        n = len(allowed) if opts.colors <= 0 else min(int(opts.colors), len(allowed))
+        palette = choose_pens(cv2, rgb, pens, n, allowed)
     if opts.mode == "photo":
         from .imagetrace_edges import trace_edges
         slot = min(max(opts.pen, 0), max(0, len(pens) - 1))
         layers = [(slot, None)]
     else:
-        layers = _layers(rgb, opts, pens)
+        layers = _layers(rgb, opts, pens, palette)
     eps = 0.5 + (100 - detail) / 100 * 1.5                    # path simplification in px
     min_px = 2.0 + (100 - detail) / 100 * 6.0                 # drop specks shorter than this
     warnings: list[str] = []
@@ -337,9 +336,13 @@ def trace_image(data: bytes | np.ndarray, cfg: Config, opts: TraceOptions | None
         else:
             wmm = opts.pen_widths_mm[slot] if slot < len(opts.pen_widths_mm) else 2.0
             paths = _trace_fill(mask, max(1.0, 0.9 * wmm / s))
-        for p in paths:
+        cols = [slot] * len(paths)
+        if mode == "photo" and multi and palette:
+            from .imagecolors import color_paths
+            cols = color_paths(cv2, rgb, paths, pens, palette)
+        for p, col in zip(paths, cols):
             pts = np.column_stack([ox + p[:, 0] * s, oy + (h - p[:, 1]) * s])      # image Y points down, board Y up
-            strokes.append(Stroke(pts, slot))
+            strokes.append(Stroke(pts, col))
     if not strokes:
         raise ImageError("Nothing to draw was found. Try a different mode, move the detail slider, or turn on Invert.")
     if len(strokes) > MAX_STROKES:
@@ -348,5 +351,6 @@ def trace_image(data: bytes | np.ndarray, cfg: Config, opts: TraceOptions | None
         warnings.append(f"The image is very detailed: only the {MAX_STROKES} longest paths are kept. Lower the detail.")
     d = Drawing(strokes, "image")
     info = {"mode": "+".join(sorted(used_modes)), "strokes": len(strokes), "pixels": [w0, h0],
-            "length_m": round(d.length() / 1000, 2), "pens": sorted({t.color for t in strokes})}
+            "length_m": round(d.length() / 1000, 2), "pens": sorted({t.color for t in strokes}),
+            "palette": palette, "crop": None if opts.crop is None else list(opts.crop)}
     return TraceResult(d, info, warnings)

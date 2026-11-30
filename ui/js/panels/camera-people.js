@@ -20,7 +20,7 @@ export function mountPeople(root, sect, p) {
   const status = h('div', { class: 'stats' });
   const unqueue = h('button', { class: 'btn sm', type: 'button' }, icon('x'), 'Drop waiting job');
   const refresh = async () => store.set({ camera: await api.camera({ quiet: true }) });
-  unqueue.addEventListener('click', () => run(unqueue, async () => { await fetch('/api/camera/queue-job', { method: 'DELETE' }); await refresh(); toast('Waiting job dropped.', 'info'); }));
+  unqueue.addEventListener('click', () => run(unqueue, async () => { await api.unqueueJob(); await refresh(); toast('Waiting job dropped.', 'info'); }));
   const queueBox = h('div', { class: 'row', hidden: true }, h('span', { class: 'chip' }, 'A job waits for the board to be free.'), unqueue);
   const watchLine = h('div', { class: 'muted', role: 'status', style: { fontSize: '13px' } });
 

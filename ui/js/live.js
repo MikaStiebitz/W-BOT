@@ -92,7 +92,8 @@ export function liveBlock() {
   const st = store.get('state'), job = store.get('job'), c = caps(st, job);
   if (c.jobActive) return isLiveJob(job) ? '' : 'Another job is running.';
   const pr = store.get('presence');
-  if (pr?.present && pr?.guard === 'protect') return 'Board blocked: something is in front of it. Waiting …';
+  const fresh = pr?.t && Date.now() / 1000 - pr.t < 3;
+  if (fresh && pr.present && pr.guard === 'protect') return 'Board blocked: something is in front of it. Waiting …';
   return c.abs;
 }
 async function pump() {

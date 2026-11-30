@@ -340,13 +340,6 @@ class Mapping:
                     bad.append((float(x), float(y)))
         return bad
 
-    def distortion_at(self, phys: ArrayLike) -> np.ndarray:
-        """Firmware coordinate minus physical coordinate (how much we pre-distort)."""
-        p, single = _as_pts(phys)
-        d = self.to_firmware(p) - p
-        return d[0] if single else d
-
-
 def mapping_for(cfg: Config, ref_phys: tuple[float, float],
                 ref_fw: tuple[float, float] | None = None) -> Mapping:
     return Mapping.from_config(cfg, ref_phys, ref_fw)

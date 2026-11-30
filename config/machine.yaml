@@ -101,15 +101,19 @@ servo:
     # That window is the real guarantee. FluidNC clamps its position-to-pulse
     # mapping to it, so nothing -- jog, calibration, MCP tool or typo -- can
     # drive the horn further. See DECISIONS.md, D-031.
-    full_scale_deg: 360.0      # what a full 1000-2000 us sweep covers
-    max_deflection_deg: 88.0   # allowed swing to either side of centre (mechanical stop at 82 deg)
+    # MG90S datasheet: 500..2400 us = 180 deg (~10.5 us/deg), centre 1450 us.
+    # Axis units are therefore REAL degrees off centre (2026-11-21).
+    full_scale_min_us: 500.0
+    full_scale_max_us: 2400.0
+    full_scale_deg: 180.0
+    max_deflection_deg: 80.0   # real degrees each side of centre; mechanical stop at 82 deg
     # The axis therefore spans exactly the safe range, and an axis value reads
     # as degrees off centre. Position 0 is the centre, which matters because
     # FluidNC drives the axis to 0 on power-up before any command exists.
-    limit_min: -88.0
-    limit_max: 88.0
+    limit_min: -80.0
+    limit_max: 80.0
     down_pos: 0.0        # centred; pen touches the board  (tune in the wizard)
-    up_pos: 20.0         # 20 deg off centre, pen clear of the board
+    up_pos: 80.0         # pen up, tuned by Mika 2026-11-21 (mechanical stop at 82 deg)
     pwm_hz: 50
     # The servo physically fitted right now is a CONTINUOUS ROTATION unit:
     # pulse width is speed, not angle. Declaring it here makes every path that
@@ -122,7 +126,7 @@ servo:
     # (DECISIONS D-034). The pin below is the wiring, which is correct; it is
     # the part that is wrong. Until it is swapped, generate the firmware
     # config with `wbbot fluidnc-config --no-servos` so nothing drives it.
-    output_pin: gpio.22  # Probe connector; signal only, it is 3.3 V logic
+    output_pin: gpio.4   # I2C header SCL; signal only. gpio.22 (Probe) gets the PWM but the servo does not follow it (2026-11-20)
   # --- Servo A: colour revolver (FluidNC A axis) --------------------------
   # Mechanically -60 / 0 / +60 degrees, shifted by +90 so the slots sit at
   # 30 / 90 / 150 inside a 0..180 axis. The axis really does span 0..180 --

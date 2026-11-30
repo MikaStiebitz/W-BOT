@@ -82,7 +82,8 @@ class SimCamera:
         q = self.project(pts, z)
         cv2.fillPoly(img, [np.round(q * 16).astype(np.int32)], color, cv2.LINE_AA, shift=4)
 
-    def _marker(self, img, m: dict, z: float = 0.0, offset=(0.0, 0.0)):
+    def _marker(self, img, m: dict, z: float = 0.0, offset=(0.0, 0.0), angle: float = 0.0):
+        """Marker centred at m.x/y + offset, turned by ``angle`` (rad, counter-clockwise) about its centre."""
         side, mid = float(m.get("size_mm", 60.0)), int(m["id"])
         cx, cy = float(m["x"]) + offset[0], float(m["y"]) + offset[1]
         pad = side * 0.2
@@ -92,7 +93,9 @@ class SimCamera:
         tile = cv2.copyMakeBorder(mk, pp, pp, pp, pp, cv2.BORDER_CONSTANT, value=255)
         tile = cv2.cvtColor(tile, cv2.COLOR_GRAY2BGR)
         hs = side / 2 + pad
-        quad = self.project([(cx - hs, cy + hs), (cx + hs, cy + hs), (cx + hs, cy - hs), (cx - hs, cy - hs)], z)
+        c, s_ = math.cos(angle), math.sin(angle)
+        corners = [(-hs, hs), (hs, hs), (hs, -hs), (-hs, -hs)]
+        quad = self.project([(cx + c * u - s_ * v, cy + s_ * u + c * v) for u, v in corners], z)
         n = tile.shape[0]
         src = np.float32([[0, 0], [n, 0], [n, n], [0, n]])
         x0, y0 = np.floor(quad.min(axis=0)).astype(int)
@@ -155,14 +158,15 @@ class SimCamera:
         return self._ink
 
     # ------------------------------------------------------------------ frame
-    def render(self, trace=(), pen_xy=None) -> np.ndarray:
+    def render(self, trace=(), pen_xy=None, tilt: float = 0.0) -> np.ndarray:
+        """One frame. ``tilt`` (rad, counter-clockwise) turns the gondola body and its marker about the pen."""
         img = self._static_layer().copy()
         ink = self._ink_layer(list(trace))
         a = ink[:, :, 3:4].astype(np.float32) / 255.0
         if a.any():
             img = (img * (1 - a * 0.9) + ink[:, :, :3] * (a * 0.9)).astype(np.uint8)
         if pen_xy is not None:
-            self._draw_gondola(img, (float(pen_xy[0]), float(pen_xy[1])))
+            self._draw_gondola(img, (float(pen_xy[0]), float(pen_xy[1])), float(tilt))
         if self.person is not None:
             self._draw_person(img, *self.person)
         if self._dmap is not None:
@@ -183,18 +187,25 @@ class SimCamera:
         cv2.line(img, tuple(np.round(arm[0]).astype(int)), tuple(np.round(arm[1]).astype(int)), col,
                  max(2, int(0.25 * self.scale_at((x, y)) * 110)), cv2.LINE_AA)
 
-    def _draw_gondola(self, img, p):
+    def _draw_gondola(self, img, p, tilt: float = 0.0):
         g = self.cfg.geometry
         s, ah = g.attach_half_spacing_mm, g.attach_height_mm
+        x, y = p
+        c, sn = math.cos(tilt), math.sin(tilt)
+
+        def rot(u, v):                                   # gondola frame (pen = origin) -> board mm
+            return (x + c * u - sn * v, y + sn * u + c * v)
+
         for anchor, ax in ((g.anchor_left, -s), (g.anchor_right, s)):
-            q = self.project([anchor, (p[0] + ax, p[1] + ah)], [ANCHOR_Z, BELT_Z])
+            q = self.project([anchor, rot(ax, ah)], [ANCHOR_Z, BELT_Z])
             th = max(1, int(round(6.0 * self.scale_at(p))))
             cv2.line(img, tuple(np.round(q[0]).astype(int)), tuple(np.round(q[1]).astype(int)), (40, 40, 44), th, cv2.LINE_AA)
-        x, y = p
-        self._poly(img, [(x - GONDOLA_W / 2, y - GONDOLA_BELOW), (x + GONDOLA_W / 2, y - GONDOLA_BELOW),
-                         (x + GONDOLA_W / 2, y + GONDOLA_ABOVE), (x - GONDOLA_W / 2, y + GONDOLA_ABOVE)], (58, 60, 66), GONDOLA_Z)
+        hw = GONDOLA_W / 2
+        self._poly(img, [rot(-hw, -GONDOLA_BELOW), rot(hw, -GONDOLA_BELOW), rot(hw, GONDOLA_ABOVE), rot(-hw, GONDOLA_ABOVE)],
+                   (58, 60, 66), GONDOLA_Z)
         gm = self.gondola_marker
         if gm:
             off = gm.get("offset_mm", (0.0, 90.0))
-            self._marker(img, {"id": gm["id"], "size_mm": gm.get("size_mm", 50.0), "x": x, "y": y},
-                         float(gm.get("height_mm", GONDOLA_Z)) + 0.5, (float(off[0]), float(off[1])))
+            mx, my = rot(float(off[0]), float(off[1]))
+            self._marker(img, {"id": gm["id"], "size_mm": gm.get("size_mm", 50.0), "x": mx, "y": my},
+                         float(gm.get("height_mm", GONDOLA_Z)) + 0.5, angle=tilt)

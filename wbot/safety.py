@@ -10,7 +10,6 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-import numpy as np
 
 from .config import Config
 from .kinematics import KinematicsError, Mapping
@@ -126,7 +125,8 @@ def validate_gcode(lines: list[str], cfg: Config, mapping: Mapping | None, *,
             except KinematicsError as exc:
                 problems.append(Problem(i, raw, f"Position not reachable: {exc}"))
                 continue
-            inside = xmin - TOL_MM <= p[0] <= xmax + TOL_MM and ymin - TOL_MM <= p[1] <= ymax + TOL_MM
+            inside = (xmin - TOL_MM <= p[0] <= xmax + TOL_MM and ymin - TOL_MM <= p[1] <= ymax + TOL_MM
+                      and bool(cfg.belts_steep_enough([p])[0]))
             if inside:
                 start_outside = False             # entered the safe area: strict from here on
             elif not start_outside:               # (the way in from outside, e.g. the boot corner, is allowed)
@@ -134,9 +134,3 @@ def validate_gcode(lines: list[str], cfg: Config, mapping: Mapping | None, *,
                     i, raw, f"Target ({p[0]:.1f}, {p[1]:.1f}) mm outside the permitted area"))
     return problems
 
-
-def physical_in_bounds(cfg: Config, pts) -> bool:
-    xmin, ymin, xmax, ymax = cfg.safe_rect()
-    a = np.asarray(pts, float).reshape(-1, 2)
-    return bool(np.all((a[:, 0] >= xmin - 1e-9) & (a[:, 0] <= xmax + 1e-9)
-                       & (a[:, 1] >= ymin - 1e-9) & (a[:, 1] <= ymax + 1e-9)))

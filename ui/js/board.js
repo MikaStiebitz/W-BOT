@@ -9,11 +9,18 @@ import { drawCalibration } from './board-calib.js';
 import { mountBoardCam } from './board-cam.js';
 import { live, mountLiveBar, onLiveInk } from './live.js';
 import { api } from './api.js';
+import { mountBoardEdit } from './editor/board-edit.js';
 
 const RL = 42, RB = 24, PAD = 12;                       // Lineal links / unten, Rand
 const NICE = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
 const MINOR = { 5: 1, 10: 2, 20: 5, 50: 10, 100: 20, 200: 50, 500: 100, 1000: 200 };
 const MAX_TRACE = 40000;
+
+/** Margins [left, bottom, right, top] in mm: each side may override the common margin. */
+export function sideMargins(b) {
+  const m = b.margin_mm ?? 0;
+  return [b.margin_left_mm ?? m, b.margin_bottom_mm ?? m, b.margin_right_mm ?? m, b.margin_top_mm ?? m];
+}
 
 export function pushTrace(seg) {
   const t = store.get('trace');
@@ -132,7 +139,7 @@ export function mountBoard(root) {
     if (!cfg) return;
     ctx.save();
     ctx.beginPath(); ctx.rect(RL, 0, W - RL, H - RB); ctx.clip();
-    drawBoard(cfg); cam.draw(ctx, w2s, view.scale); ga = cam.inkAlpha(); drawOccupancy(); drawPreview(cfg); drawTrace(cfg); drawLive(cfg); ga = 1; drawMachine(cfg); drawCamTrack(); drawCalibration(ctx, w2s, th, viewing('kalib') ? store.get('calib') : null, view, W, RL); drawTarget(); drawHover();
+    drawBoard(cfg); cam.draw(ctx, w2s, view.scale); ga = cam.inkAlpha(); drawOccupancy(); drawPreview(cfg); edit.draw(ctx, th); drawTrace(cfg); drawLive(cfg); ga = 1; drawMachine(cfg); drawCamTrack(); drawCalibration(ctx, w2s, th, viewing('kalib') ? store.get('calib') : null, view, W, RL); drawTarget(); drawHover();
     ctx.restore();
     drawRulers();
   }
@@ -157,9 +164,9 @@ export function mountBoard(root) {
       line(major, th.major);
     }
     ctx.strokeStyle = th.edge; ctx.lineWidth = 2; ctx.strokeRect(bx, by, bw, bh);
-    const m = b.margin_mm, [sx, sy] = w2s(m, b.height_mm - m);
+    const [sl, sb, sr, st] = sideMargins(b), [sx, sy] = w2s(sl, b.height_mm - st);
     ctx.setLineDash([7, 5]); ctx.strokeStyle = th.safe; ctx.lineWidth = 1.5;
-    ctx.strokeRect(sx, sy, (b.width_mm - 2 * m) * view.scale, (b.height_mm - 2 * m) * view.scale);
+    ctx.strokeRect(sx, sy, (b.width_mm - sl - sr) * view.scale, (b.height_mm - sb - st) * view.scale);
     ctx.setLineDash([]);
   }
 
@@ -263,10 +270,14 @@ export function mountBoard(root) {
     for (const [key, a] of [['L', g.anchor_left], ['R', g.anchor_right]]) {
       const [ax, ay] = w2s(a[0], a[1]), r = Math.max(5, g.pulley_pitch_radius_mm * view.scale);
       if (pen) {
-        const [px, py] = w2s(pen[0], pen[1]);
-        ctx.strokeStyle = th.belt; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(px, py); ctx.stroke();
-        const len = Math.hypot(pen[0] - a[0], pen[1] - a[1]);
-        label(`${fmt(len, 1)} mm`, (ax + px) / 2 + 8, (ay + py) / 2, th.rink);
+        // the belts end at the gondola's attach points above the pen (like the real belts), not at the pen tip
+        const s = (g.attach_half_spacing_mm ?? 0) * (key === 'L' ? -1 : 1), hh = g.attach_height_mm ?? 0;
+        const end = [pen[0] + s, pen[1] + hh];
+        const [ex, ey] = w2s(end[0], end[1]), [px, py] = w2s(pen[0], pen[1]);
+        ctx.strokeStyle = th.belt; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(ex, ey); ctx.stroke();
+        if (hh > 0) { ctx.globalAlpha = .45; ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(px, py); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; }
+        const len = Math.hypot(end[0] - a[0], end[1] - a[1]);
+        label(`${fmt(len, 1)} mm`, (ax + ex) / 2 + 8, (ay + ey) / 2, th.rink);
       }
       ctx.fillStyle = th.surface; ctx.strokeStyle = th.edge; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(ax, ay, r, 0, 7); ctx.fill(); ctx.stroke();
@@ -359,8 +370,8 @@ export function mountBoard(root) {
   function updateReadout() {
     const cfg = store.get('config'), st = store.get('state');
     if (!hover || !cfg) { readout.hidden = true; return; }
-    const [x, y] = hover, b = cfg.board, m = b.margin_mm;
-    const inside = x >= m && x <= b.width_mm - m && y >= m && y <= b.height_mm - m;
+    const [x, y] = hover, b = cfg.board, [ml, mb, mr, mt] = sideMargins(b);
+    const inside = x >= ml && x <= b.width_mm - mr && y >= mb && y <= b.height_mm - mt;
     let txt = `X ${fmt(x, 1)}  Y ${fmt(y, 1)} mm`;
     const p = st?.reference?.set ? st.position?.physical : null;
     if (p) txt += `  · Distance to gondola ${fmt(Math.hypot(x - p[0], y - p[1]), 1)} mm`;
@@ -368,6 +379,7 @@ export function mountBoard(root) {
     readout.textContent = txt; readout.hidden = false;
   }
 
+  const edit = mountBoardEdit({ canvas, local, w2s, s2w, scale: () => view.scale, invalidate, busy: () => live.on, area: () => [RL, 0, W, H - RB] });
   let liveDown = null;                                 // pointer id of the stroke being drawn in live mode
   canvas.addEventListener('pointerdown', (e) => {
     if (live.on) {
@@ -378,6 +390,7 @@ export function mountBoard(root) {
       }
       return;
     }
+    if (edit.down(e)) return;
     try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
     ptrs.set(e.pointerId, local(e));
     if (ptrs.size === 1) { startPt = local(e); moved = false; }
@@ -385,6 +398,7 @@ export function mountBoard(root) {
   });
   canvas.addEventListener('pointermove', (e) => {
     if (liveDown === e.pointerId) { const q = local(e); live.move(...s2w(...q)); hover = s2w(...q); updateReadout(); return; }
+    if (edit.move(e)) return;
     const p = local(e);
     if (e.pointerType === 'mouse' || !ptrs.size) { hover = p[0] >= RL && p[1] <= H - RB ? s2w(...p) : null; updateReadout(); invalidate(); }
     if (!ptrs.has(e.pointerId)) return;
@@ -400,6 +414,7 @@ export function mountBoard(root) {
   });
   const end = (e) => {
     if (liveDown === e.pointerId) { liveDown = null; live.end(); return; }
+    if (edit.up(e)) return;
     const was = ptrs.size;
     ptrs.delete(e.pointerId);
     if (ptrs.size < 2) pinch = null;
@@ -432,7 +447,7 @@ export function mountBoard(root) {
     } else simChip.hidden = true;
   }
 
-  store.on(['state', 'config', 'preview', 'trace', 'target', 'calib', 'tab', 'camTrack', 'occupancy'], () => { updateNotes(); updateReadout(); invalidate(); });
+  store.on(['state', 'config', 'preview', 'trace', 'target', 'calib', 'tab', 'moreOpen', 'camTrack', 'occupancy'], () => { updateNotes(); updateReadout(); invalidate(); });
   store.on('config', () => { if (view.mode !== 'user') fit(view.mode); });
   readTheme(); resize(); updateNotes();
 }

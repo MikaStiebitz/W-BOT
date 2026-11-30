@@ -44,7 +44,8 @@ DEFAULTS: dict[str, Any] = {
     "markers": {"dict": "4X4_50", "size_mm": 60.0,
                 "board": [{"id": 0, "x": 50.0, "y": 950.0}, {"id": 1, "x": 1450.0, "y": 950.0},
                           {"id": 2, "x": 1450.0, "y": 50.0}, {"id": 3, "x": 50.0, "y": 50.0}],
-                "gondola": {"enabled": True, "id": 10, "size_mm": 50.0, "height_mm": 36.0, "offset_mm": [0.0, 90.0]}},
+                "gondola": {"enabled": True, "id": 10, "size_mm": 50.0, "height_mm": 36.0, "offset_mm": [0.0, 90.0],
+                            "ref_tilt_deg": None}},
     "tracking": {"warn_mm": 8.0},
     "view": {"px_per_mm": 1.0, "margin_mm": 30.0, "fps": 10},     # fps: how often the browser fetches a picture
     "line_mm": 2.0,              # marker line width (cross detection)
@@ -163,10 +164,13 @@ class CameraService(ToolsMixin, TrackingMixin, GuardMixin):
         self.sim.set_markers(board, g if g.get("enabled") else None, mk["dict"])
 
     def _sim_frame(self) -> np.ndarray:
+        if self.sim.cfg is not self.m.cfg:               # the motors / board were changed: the virtual wall follows
+            self.sim.cfg, self.sim._static = self.m.cfg, None
         emu = self.m._emulator()
         if emu is None:
             return self.sim.render((), None)
-        return self.sim.render(list(emu.trace), tuple(emu.physical_position()))
+        tilt = emu.physical_tilt() if hasattr(emu, "physical_tilt") else 0.0
+        return self.sim.render(list(emu.trace), tuple(emu.physical_position()), tilt)
 
     def use_image(self, image: np.ndarray) -> None:
         """Feed a fixed image (tests / offline analysis of a saved snapshot)."""

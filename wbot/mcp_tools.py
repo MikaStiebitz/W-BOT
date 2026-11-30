@@ -180,10 +180,6 @@ def rect_text(r) -> str:
     return f"x {r[0]:g}..{r[2]:g}, y {r[1]:g}..{r[3]:g} mm"
 
 
-def colors_text(cfg: Config) -> str:
-    return ", ".join(f"{i + 1}={c.name} ({c.hex})" for i, c in enumerate(cfg.colors))
-
-
 def readiness(state: dict, mcp: Mcp) -> list[str]:
     """Reasons why drawing is currently impossible (empty list = ready)."""
     why = []

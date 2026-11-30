@@ -23,30 +23,35 @@ class ServoLimitError(ValueError):
 class ServoModel:
     spec: ServoSpec
 
+    @property
+    def _centre(self) -> float:
+        """Pulse (us) at angle 0: the servo centre shifted by the zero trim."""
+        return self.spec.center_us + self.spec.us_per_deg * self.spec.trim_deg
+
     # --- firmware window ---------------------------------------------------
     @property
     def fw_min_us(self) -> int:
-        return math.ceil(self.spec.center_us + self.spec.us_per_deg * self.spec.min_deg)
+        return math.ceil(self._centre + self.spec.us_per_deg * self.spec.min_deg)
 
     @property
     def fw_max_us(self) -> int:
-        return math.floor(self.spec.center_us + self.spec.us_per_deg * self.spec.max_deg)
+        return math.floor(self._centre + self.spec.us_per_deg * self.spec.max_deg)
 
     # --- angle limits actually reachable (pulse window may be a bit narrower) --
     @property
     def min_deg(self) -> float:
-        return max(self.spec.min_deg, (self.fw_min_us - self.spec.center_us) / self.spec.us_per_deg)
+        return max(self.spec.min_deg, (self.fw_min_us - self._centre) / self.spec.us_per_deg)
 
     @property
     def max_deg(self) -> float:
-        return min(self.spec.max_deg, (self.fw_max_us - self.spec.center_us) / self.spec.us_per_deg)
+        return min(self.spec.max_deg, (self.fw_max_us - self._centre) / self.spec.us_per_deg)
 
     # --- conversions -------------------------------------------------------
     def pulse_us(self, angle_deg: float) -> float:
-        return self.spec.center_us + self.spec.us_per_deg * angle_deg
+        return self._centre + self.spec.us_per_deg * angle_deg
 
     def angle_for_pulse(self, pulse_us: float) -> float:
-        return (pulse_us - self.spec.center_us) / self.spec.us_per_deg
+        return (pulse_us - self._centre) / self.spec.us_per_deg
 
     def check(self, angle_deg: float) -> float:
         """Return ``angle_deg`` if allowed, else raise (never silently clamp)."""

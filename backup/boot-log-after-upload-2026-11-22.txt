@@ -1,0 +1,53 @@
+[MSG:INFO: Restarting]
+ok
+ets Jun  8 2016 00:22:57
+
+rst:0xc (SW_CPU_RESET),boot:0x1b (SPI_FAST_FLASH_BOOT)
+configsip: 0, SPIWP:0xee
+clk_drv:0x00,q_drv:0x00,d_drv:0x00,cs0_drv:0x00,hd_drv:0x00,wp_drv:0x00
+mode:DIO, clock div:1
+load:0x3fff0030,len:1184
+load:0x40078000,len:13260
+load:0x40080400,len:3028
+entry 0x400805e4
+[MSG:INFO: uart_channel0 created]
+
+[MSG:RST]
+[MSG:INFO: FluidNC v3.9.9 https://github.com/bdring/FluidNC]
+[MSG:INFO: Compiled with ESP32 SDK:v4.4.7-dirty]
+[MSG:INFO: Local filesystem type is spiffs]
+[MSG:INFO: Configuration file:config.yaml]
+[MSG:WARN: max_rate_mm_per_min value 600000.000 constrained to range (0.001,250000.000)]
+[MSG:WARN: acceleration_mm_per_sec2 value 1000000.000 constrained to range (0.001,100000.000)]
+[MSG:WARN: max_rate_mm_per_min value 600000.000 constrained to range (0.001,250000.000)]
+[MSG:WARN: acceleration_mm_per_sec2 value 1000000.000 constrained to range (0.001,100000.000)]
+[MSG:INFO: Machine wbbot V-plotter]
+[MSG:INFO: Board MKS DLC32 V2.1]
+[MSG:INFO: I2SO BCK:gpio.16 WS:gpio.17 DATA:gpio.21Min Pulse:2us]
+[MSG:INFO: Stepping:I2S_STATIC Pulse:4us Dsbl Delay:0us Dir Delay:1us Idle Delay:255ms]
+[MSG:INFO: Axis count 4]
+[MSG:INFO: Shared stepper disable I2SO.0]
+[MSG:INFO: Axis X (-2700.000,0.000)]
+[MSG:INFO:   Motor0]
+[MSG:INFO:     stepstick Step:I2SO.1 Dir:I2SO.2 Disable:NO_PIN]
+[MSG:INFO: Axis Y (-2700.000,0.000)]
+[MSG:INFO:   Motor0]
+[MSG:INFO:     stepstick Step:I2SO.5 Dir:I2SO.6 Disable:NO_PIN]
+[MSG:INFO: Axis Z (-179.800,179.800)]
+[MSG:INFO:   Motor0]
+[MSG:INFO:     rc_servo Pin:gpio.4 Pulse Len(502,2498 period:1048575)]
+[MSG:INFO:     Update timer for rc_servo at 20 ms]
+[MSG:INFO: Axis A (-179.800,179.800)]
+[MSG:INFO:   Motor0]
+[MSG:INFO:     rc_servo Pin:gpio.32 Pulse Len(502,2498 period:1048575)]
+[MSG:INFO:     Update timer for rc_servo at 20 ms]
+[MSG:INFO: Kinematic system: WallPlotter]
+[MSG:INFO: STA SSID is not set]
+[MSG:INFO: AP SSID FluidNC IP 192.168.0.1 mask 255.255.255.0 channel 1]
+[MSG:INFO: AP started]
+[MSG:INFO: WiFi on]
+[MSG:INFO: Captive Portal Started]
+[MSG:INFO: HTTP started on port 80]
+[MSG:INFO: Telnet started on port 23]
+
+Grbl 3.9 [FluidNC v3.9.9 (wifi) '$' for help]

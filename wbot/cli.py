@@ -33,6 +33,12 @@ def main(argv: list[str] | None = None) -> int:
     wc = sub.add_parser("wifi-commands", help="OUTPUT ONLY: FluidNC console commands to bring the board onto WiFi")
     wc.add_argument("--ssid", required=True)
     wc.add_argument("--hostname", default="wbot")
+    wi = sub.add_parser("wifi-ip", help="READ ONLY: board WiFi state and IP via USB ($I); --save stores the IP as last_ip")
+    wi.add_argument("--port", default=None, help="COM port (default: connection.serial.port)")
+    wi.add_argument("--save", action="store_true", help="store a found STA IP as connection.wifi.last_ip")
+    wsu = sub.add_parser("wifi-setup", help="join the board to your WiFi over USB (asks for the password), reads and saves the IP")
+    wsu.add_argument("--ssid", required=True)
+    wsu.add_argument("--port", default=None, help="COM port (default: connection.serial.port)")
     sub.add_parser("ports", help="list serial ports")
     sub.add_parser("firmware-config", help="generate and print the FluidNC config.yaml")
     mc = sub.add_parser("mcp", help="MCP server (stdio) for AI control; forwards to a running 'wbot serve'")
@@ -55,6 +61,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Error: {exc}", file=sys.stderr)
             return 2
         return 0
+    if args.cmd in ("wifi-ip", "wifi-setup"):
+        return _wifi_usb(cfg, args)
     if args.cmd == "mcp":                     # stdio: stdout carries only MCP frames, logs go to stderr
         from .mcp_server import run_stdio
         h = "127.0.0.1" if cfg.api.host in ("0.0.0.0", "::", "") else cfg.api.host
@@ -89,6 +97,40 @@ def main(argv: list[str] | None = None) -> int:
     print(f"W-BOT running at http://{host}:{port}/  (the simulator is the default - real hardware only with --connect serial --port COMx)")
     uvicorn.run(app, host=host, port=port, log_level="warning")
     return 0
+
+
+def _wifi_usb(cfg, args) -> int:
+    """wifi-ip / wifi-setup: talk to the board over USB (the port must be free). Moves nothing."""
+    from . import wifi_setup as ws
+    from .config import DEFAULT_CONFIG_PATH
+    port = args.port or cfg.connection.serial.port
+    baud = cfg.connection.serial.baudrate
+    cfg_path = args.config or DEFAULT_CONFIG_PATH
+    save = args.cmd == "wifi-setup" or args.save
+
+    def report(info) -> int:
+        if info is None:
+            print("No answer from the board (wrong port, or another program holds it, e.g. a 'wbot serve' serial connection).")
+            return 1
+        print(f"Mode: {info.mode}   SSID: {info.ssid or '-'}   IP: {info.ip}")
+        if not info.on_network:
+            print("The board is NOT in your WiFi (own hotspot, or STA not set up). Run: wbot wifi-setup --ssid <name>")
+            return 1
+        print(f"Board IP: {info.ip}   ->   python -m wbot serve --connect wifi --board-host {info.ip}")
+        if save:
+            print("Saved as connection.wifi.last_ip." if ws.save_last_ip(cfg_path, info.ip)
+                  else "Could not save last_ip (no connection.wifi block in the config) - use --board-host with the IP.")
+        return 0
+
+    try:
+        if args.cmd == "wifi-ip":
+            return report(ws.read_board_wifi(port, baud))
+        import getpass
+        pw = getpass.getpass(f"WiFi password for '{args.ssid}' (hidden, stored nowhere): ")
+        return report(ws.join_network(port, args.ssid, pw, baud))
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
 
 
 def _wifi_args(p) -> None:

@@ -157,7 +157,7 @@ class GuardMixin:
                                "(start it when free, or turn the guard off in the Camera tab).", "person_present", 409)
 
     def queue_job(self, body: dict) -> dict[str, Any]:
-        if not isinstance(body, dict) or not (body.get("pattern") or body.get("drawing")):
+        if not isinstance(body, dict) or not (body.get("pattern") or body.get("drawing") or body.get("elements")):
             raise MachineError("No job given.", "bad_request", 400)
         self.m._jobs().resolve(body)                 # validate now, not when the board is free
         if len(self._queued) >= MAX_QUEUED:

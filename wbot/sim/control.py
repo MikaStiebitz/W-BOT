@@ -47,10 +47,6 @@ class ControlMixin:
         with self._out_cv:
             self._out_cv.notify_all()
 
-    def restore_link(self) -> None:
-        with self._lock:
-            self._dropped = False
-
     def pause_output(self) -> None:
         with self._out_cv:
             self._paused = True
@@ -72,6 +68,10 @@ class ControlMixin:
     def physical_position(self) -> tuple[float, float]:
         return self.plant.pos
 
+    def physical_tilt(self) -> float:
+        """True gondola tilt (rad, counter-clockwise positive; 0 for a point gondola)."""
+        return float(self.plant._th) if self.plant.truth.has_tilt else 0.0
+
     def firmware_position(self) -> tuple[float, float]:
         with self._lock:
             return self._fw_xy()
@@ -80,12 +80,6 @@ class ControlMixin:
         """Physical horn angles (deg) - after the slew, not the commanded value."""
         with self._lock:
             return {"pen": self._pen_horn.angle, "revolver": self._rev_horn.angle}
-
-    def axis_values(self) -> dict[str, float]:
-        """Firmware axis values X, Y (firmware coords) and the servo axes."""
-        with self._lock:
-            x, y = self._fw_xy()
-            return {"X": x, "Y": y, "Z": self._axes[0], "A": self._axes[1]}
 
     @property
     def machine_state(self) -> str:

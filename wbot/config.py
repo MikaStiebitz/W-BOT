@@ -8,6 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
+import numpy as np
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -30,6 +31,9 @@ class Board(_Model):
     margin_right_mm: float | None = 120.0
     margin_bottom_mm: float | None = None
     margin_top_mm: float | None = 250.0     # gondola V2: belts attach 176 mm above the pen (see wbot/workspace.py)
+    # True: the margins above follow the motor positions (they are recomputed whenever the anchors, the pulleys,
+    # the gondola or the board size change, see Machine.update_config). Editing a margin by hand switches this off.
+    area_auto: bool = True
 
 
 class Geometry(_Model):
@@ -89,10 +93,25 @@ class Firmware(_Model):
 class Motion(_Model):
     travel_feed_mm_min: float = 3000.0
     draw_feed_mm_min: float = 1500.0
+    # Easing in curves: the draw speed drops where the line bends tightly so the hanging gondola does not
+    # swing out (sideways acceleration v^2/r <= curve_accel). 0 switches it off.
+    curve_accel_mm_s2: float = 40.0
+    min_draw_feed_mm_min: float = 300.0
+    # The gondola swings after a fast travel move: wait this long before the pen goes down.
+    settle_after_travel_s: float = 0.3
+    # Belts flatter than this tilt and swing the gondola: no target may make a belt flatter (hard limit in
+    # goto, jog and the job check), and the automatic drawing area keeps both belts at least this steep.
+    min_belt_angle_deg: float = 0.0          # 0 = off; this machine: 12
     jog_feed_mm_min: float = 3000.0
     acceleration_mm_s2: float = 250.0
     junction_deviation_mm: float = 0.05
     park_position: XY = (750.0, 700.0)
+    # After a drawing the gondola parks next to it (left/right/above/below) instead of on top of it;
+    # park_position is used when it already leaves the drawing visible. park_max_y_mm caps how high
+    # it may park (the upper part of the area can be less steady); None = top of the area.
+    park_beside_drawing: bool = True
+    park_clearance_mm: float = 30.0
+    park_max_y_mm: float | None = None
     # Pre-distortion: maximum deviation between the true straight line and the
     # chord FluidNC will actually follow between two pre-distorted vertices.
     predistort_tolerance_mm: float = 0.02
@@ -103,7 +122,11 @@ class Motion(_Model):
 class ServoSpec(_Model):
     """One positional RC servo (MG90S) on a FluidNC servo axis.
 
-    pulse_us(angle) = center_us + us_per_deg * angle   (angle = mechanical degrees)
+    pulse_us(angle) = center_us + us_per_deg * (angle + trim_deg)   (angle = mechanical degrees)
+
+    ``trim_deg`` is the zero adjustment: the servo angle (seen from its own 1500 us centre) at which the
+    mechanism stands in its middle. It shifts the whole pulse window, so axis 0 - where FluidNC drives
+    the servo at power-up - lands on the mechanical middle, not on the servo's electrical centre.
     The firmware pulse window [fw_min_us, fw_max_us] is the hard limit.
     FluidNC maps its axis range [axis_min, axis_min + axis_travel] linearly
     onto that window (axis units are an implementation detail of servo.py).
@@ -111,6 +134,7 @@ class ServoSpec(_Model):
     axis: Literal["Z", "A"]
     pin: str
     center_us: float = 1500.0
+    trim_deg: float = 0.0                 # zero adjustment, see above; fixes a horn that sits a few degrees off
     us_per_deg: float = 1000.0 / 180.0    # MG90S: 1000..2000 us == 180 deg
     min_deg: float
     max_deg: float
@@ -125,6 +149,22 @@ class ServoSpec(_Model):
             raise ValueError("min_deg must be < max_deg")
         if self.us_per_deg <= 0:
             raise ValueError("us_per_deg must be > 0")
+        lo, hi = (self.center_us + self.us_per_deg * (self.trim_deg + a) for a in (self.min_deg, self.max_deg))
+        if lo < 500.0 or hi > 2500.0:
+            raise ValueError(f"the pulse window {lo:.0f}..{hi:.0f} us leaves the servo's 500..2500 us range: "
+                             f"reduce the swing ({self.min_deg:g}..{self.max_deg:g} deg), the trim or us_per_deg")
+        if abs(self.trim_deg) > 30.0:
+            raise ValueError("trim_deg beyond +-30 deg: re-seat the horn on another spline tooth instead")
+        # FluidNC drives a servo axis to 0 at power-up (D-032). Axis 0 must therefore be the middle of the
+        # mechanism (angle 0), otherwise the servo swings to an end of its window on every boot.
+        mid = (self.min_deg + self.max_deg) / 2.0
+        boot_deg = self.min_deg + (0.0 - self.axis_min) / self.axis_travel * (self.max_deg - self.min_deg)
+        if abs(boot_deg) > 1.0:
+            raise ValueError(
+                f"axis {self.axis}: axis value 0 (power-up position) is {boot_deg:.1f} deg, not the middle; "
+                f"set axis_min = -axis_travel/2 (= {-self.axis_travel / 2:g}) for the window {self.min_deg:g}..{self.max_deg:g}"
+                if abs(mid) < 1e-6 else
+                f"axis {self.axis}: axis value 0 (power-up position) is {boot_deg:.1f} deg, not 0")
         return self
 
 
@@ -144,7 +184,7 @@ class RevolverServo(ServoSpec):
     pin: str = "gpio.32"
     min_deg: float = -66.0
     max_deg: float = 66.0
-    axis_min: float = 0.0
+    axis_min: float = -66.0               # axis 0 = middle slot = power-up position (D-032)
     axis_travel: float = 132.0
     slots_deg: list[float] = Field(default_factory=lambda: [-60.0, 0.0, 60.0])
     enabled: bool = True                   # False -> no A axis in the firmware config
@@ -170,6 +210,7 @@ class Serial(_Model):
 class Wifi(_Model):
     """FluidNC over WiFi. No authentication exists on these ports - trusted LAN only."""
     host: str = "fluidnc.local"
+    last_ip: str | None = None             # fallback when `host` (mDNS name) does not resolve; set by `wbot wifi-ip --save`
     port: int | None = None                # None: 23 (telnet) / 81 (websocket)
     protocol: Literal["telnet", "websocket"] = "telnet"
 
@@ -264,10 +305,39 @@ class Config(_Model):
     def steps_per_mm(self) -> float:
         return self.drive.steps_per_mm
 
+    def belt_angles(self, pens) -> np.ndarray:
+        """(N, 2) angle of the left / right belt above horizontal in degrees (belts end at the attach points)."""
+        g = self.geometry
+        p = np.asarray(pens, float).reshape(-1, 2)
+        out = []
+        for a, sx in ((g.anchor_left, -g.attach_half_spacing_mm), (g.anchor_right, g.attach_half_spacing_mm)):
+            dx = np.abs(a[0] - (p[:, 0] + sx))
+            dy = a[1] - (p[:, 1] + g.attach_height_mm)
+            out.append(np.degrees(np.arctan2(dy, dx)))
+        return np.column_stack(out)
+
+    def belts_steep_enough(self, pens) -> np.ndarray:
+        """Per point: both belts at least ``motion.min_belt_angle_deg`` steep (else the gondola tilts and swings)."""
+        return self.belt_angles(pens).min(axis=1) >= self.motion.min_belt_angle_deg - 1e-9
+
     def safe_rect(self) -> tuple[float, float, float, float]:
-        """(xmin, ymin, xmax, ymax) the *pen* may reach."""
+        """(xmin, ymin, xmax, ymax) the *pen* may reach.
+
+        The margins, and with ``motion.min_belt_angle_deg`` set the top comes down so far that no belt gets
+        flatter than that anywhere in the rectangle (lowest at the far corner of each belt). Everything that
+        uses this rectangle (patterns, calibration grid, clipping, checks) then stays where the gondola hangs
+        steadily."""
         l, b, r, t = self.board_margins()
-        return (l, b, self.board.width_mm - r, self.board.height_mm - t)
+        x0, y0, x1, y1 = l, b, self.board.width_mm - r, self.board.height_mm - t
+        th = self.motion.min_belt_angle_deg
+        if th > 0:
+            g, k = self.geometry, float(np.tan(np.radians(th)))
+            s, h = g.attach_half_spacing_mm, g.attach_height_mm
+            far_l = max(abs(g.anchor_left[0] - (x - s)) for x in (x0, x1))
+            far_r = max(abs(g.anchor_right[0] - (x + s)) for x in (x0, x1))
+            top = min(g.anchor_left[1] - h - k * far_l, g.anchor_right[1] - h - k * far_r)
+            y1 = max(min(y1, top - 1e-6), y0)
+        return (x0, y0, x1, y1)
 
     def board_margins(self) -> tuple[float, float, float, float]:
         """(left, bottom, right, top) margins in mm."""
@@ -305,5 +375,42 @@ def deep_update(cfg: Config, patch: dict) -> Config:
     return Config.model_validate(merge(cfg.model_dump(mode="python"), patch))
 
 
-__all__ = ["Config", "load_config", "save_config", "dump_config", "deep_update",
-           "DEFAULT_CONFIG_PATH"]
+def pitch_radius_mm(teeth: int | float, belt_pitch_mm: float) -> float:
+    """Pitch radius of a toothed pulley (GT2 20T: 6.366 mm, 40T: 12.732 mm)."""
+    return teeth * belt_pitch_mm / (2.0 * 3.141592653589793)
+
+
+def derive_patch(cfg: Config, patch: dict) -> dict:
+    """``patch`` plus what follows from it.
+
+    * New pulley (teeth / belt pitch) without an explicit radius: the pitch radius follows, otherwise the host
+      would pre-distort for the old pulley while the firmware steps for the new one.
+    * A hand-edited margin (without ``area_auto`` in the same patch) switches the automatic drawing area off.
+    """
+    out = {k: (dict(v) if isinstance(v, dict) else v) for k, v in patch.items()}
+    drive = out.get("drive") or {}
+    geo = out.get("geometry") or {}
+    if ("pulley_teeth" in drive or "belt_pitch_mm" in drive) and "pulley_pitch_radius_mm" not in geo:
+        teeth = drive.get("pulley_teeth", cfg.drive.pulley_teeth)
+        pitch = drive.get("belt_pitch_mm", cfg.drive.belt_pitch_mm)
+        if teeth and pitch and (teeth, pitch) != (cfg.drive.pulley_teeth, cfg.drive.belt_pitch_mm):
+            out["geometry"] = {**geo, "pulley_pitch_radius_mm": round(pitch_radius_mm(teeth, pitch), 4)}
+    board = out.get("board") or {}
+    if any(k.startswith("margin_") for k in board) and "area_auto" not in board:
+        out["board"] = {**board, "area_auto": False}
+    return out
+
+
+# What changes the usable area (see wbot.drawarea): the margins are recomputed when one of these changes.
+_AREA_GEOMETRY = ("anchor_left", "anchor_right", "pulley_pitch_radius_mm", "model", "attach_half_spacing_mm",
+                  "attach_height_mm", "com_height_mm", "com_offset_x_mm", "gondola_tilt", "gondola_mass_kg",
+                  "pen_offset_mm")
+
+
+def area_inputs(cfg: Config) -> tuple:
+    g = cfg.geometry
+    return (tuple(getattr(g, k) for k in _AREA_GEOMETRY), cfg.board.width_mm, cfg.board.height_mm)
+
+
+__all__ = ["Config", "load_config", "save_config", "dump_config", "deep_update", "derive_patch", "area_inputs",
+           "pitch_radius_mm", "DEFAULT_CONFIG_PATH"]

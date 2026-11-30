@@ -1,7 +1,6 @@
 # W-BOT v2 — Architektur und Schnittstellen
 
 Neubau der Host-Software für den V-Wandplotter (MKS DLC32, FluidNC v3.9.9).
-Der alte Code (`wbbot/`, `web/`, `tests/`) ist nur noch Faktenquelle und wird am Ende entfernt.
 Neuer Code: `wbot/` (Python-Paket), `ui/` (statische Web-UI, kein Build-Schritt), `wbot_tests/` (pytest), `config/wbot.yaml`.
 
 ## Hardware-Fakten (maßgeblich)
@@ -165,7 +164,6 @@ Basis `/api`, JSON. Fehler: HTTP 4xx/5xx mit `{"error": "<Klartext, deutsch>", "
 | POST | `/api/preview` | `{pattern:{id, params}}` oder `{drawing}` + `{layout?:{scale,rotate,dx,dy,fit}}` → `{drawing, bounds, estimated_s, warnings, stats}` |
 | POST | `/api/jobs` | wie preview + `{dry_run?, speed_scale?}` → Job |
 | GET | `/api/job` | → Job\|null |
-| POST | `/api/svg` | `multipart file` → `{drawing}` |
 | GET | `/api/config` · PUT `/api/config` | Config als JSON, PUT mit Teil-Patch → Config |
 | GET | `/api/firmware-config` | → `text/plain` YAML |
 | GET | `/api/simulator` | → Simulator-Info (Trace, Fehler Ist/Soll) oder null |

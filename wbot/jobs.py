@@ -13,13 +13,35 @@ from .drawing import Drawing
 from .estimate import JobHistory, eta_s
 from .kinematics import Mapping
 from .patterns import REGISTRY, build_pattern, pattern_to_dict
-from .planner import PlanOptions, plan as make_plan
+from .planner import PlanOptions, plan as make_plan, prepare
 from .safety import validate_gcode
 
 if TYPE_CHECKING:
     from .machine import Machine
 
 log = logging.getLogger(__name__)
+
+# Live correction: the job is drawn in parts; between parts the camera measures where the pen really
+# is and the reference is moved there, so slipped belts or a drifting reference do not add up.
+CHUNK_MM = 500.0          # drawn length per part
+CORR_MIN_MM = 0.8         # smaller deviations are camera noise: leave the reference alone
+CORR_MAX_MM = 40.0        # larger ones are a wrong reading (marker hidden, reflection), never a real drift
+CORR_SPREAD_MM = 1.5      # the frames of one measurement must agree this well
+CORR_SETTLE_S = 0.5       # let the gondola swing out before measuring
+
+
+def split_strokes(d: Drawing, chunk_mm: float = CHUNK_MM) -> list[Drawing]:
+    """Consecutive parts of an ordered drawing, each about ``chunk_mm`` of drawn length."""
+    parts, cur, acc = [], [], 0.0
+    for st in d.strokes:
+        cur.append(st)
+        acc += st.length()
+        if acc >= chunk_mm:
+            parts.append(Drawing(cur, d.name))
+            cur, acc = [], 0.0
+    if cur or not parts:
+        parts.append(Drawing(cur, d.name))
+    return parts
 
 
 class JobManager:
@@ -34,6 +56,8 @@ class JobManager:
         self._trace_from = 0
         self._est: dict = {}
         self._live = False
+        self._parts: list[Drawing] | None = None
+        self._opts: PlanOptions | None = None
         from .machine import STATE_DIR
         self.history = JobHistory(STATE_DIR / "job_history.json" if machine.persist else None)   # learns from finished jobs
 
@@ -56,15 +80,17 @@ class JobManager:
         return {"drawing": d.to_json()}
 
     def import_image(self, data: bytes, name: str, options: dict | None = None) -> dict:
-        """Trace a raster image into pen paths. Options: mode, detail, invert, use_pen_colors, shade, pen, threshold."""
+        """Trace a raster image into pen paths. Options: mode, detail, invert, use_pen_colors, colors, pen_slots, shade, pen, threshold."""
         from .imagetrace import ImageError, TraceOptions, trace_image
         from .machine import MachineError
         o = options or {}
         try:
             t = TraceOptions(mode=str(o.get("mode", "auto")), detail=int(o.get("detail", 50)),
                              invert=bool(o.get("invert", False)), use_pen_colors=bool(o.get("use_pen_colors", False)),
-                             shade=bool(o.get("shade", False)),
+                             shade=bool(o.get("shade", False)), colors=int(o.get("colors") or 0),
+                             pen_slots=None if o.get("pen_slots") is None else [int(v) for v in o["pen_slots"]],
                              pen=int(o.get("pen", 0)), threshold=None if o.get("threshold") is None else int(o["threshold"]),
+                             crop=None if not o.get("crop") else tuple(float(v) for v in o["crop"][:4]),
                              pen_widths_mm=[c.width_mm for c in self.m.cfg.colors])
             res = trace_image(data, self.m.cfg, t)
         except (ImageError, ValueError) as exc:
@@ -72,11 +98,23 @@ class JobManager:
         res.drawing.name = name
         return {"drawing": res.drawing.to_json(), "info": res.info, "warnings": res.warnings}
 
-    def resolve(self, body: dict) -> Drawing:
+    def resolve(self, body: dict, meta: list | None = None, allow_empty: bool = False) -> Drawing:
+        """Drawing of a request body: canvas elements, a traced drawing or a test pattern, then the layout.
+        ``meta`` (a list) receives the per-element boxes and stroke ranges when elements are used."""
         from .machine import MachineError
         cfg = self.m.cfg
         try:
-            if body.get("drawing"):
+            if body.get("elements") is not None:
+                from .elements import ElementError, compose
+                try:
+                    d, info = compose(list(body["elements"]), cfg)
+                except ElementError as exc:
+                    raise MachineError(str(exc), "bad_request", 400) from exc
+                if meta is not None:
+                    meta.extend(info)
+                if not d.strokes and not allow_empty:
+                    raise MachineError("Add something to draw first.", "bad_request", 400)
+            elif body.get("drawing"):
                 d = Drawing.from_json(body["drawing"])
             elif body.get("pattern"):
                 pat = body["pattern"]
@@ -102,8 +140,19 @@ class JobManager:
         c = (self.m.cfg.board.width_mm / 2, self.m.cfg.board.height_mm / 2)
         return Mapping.from_config(self.m.cfg, c, c), False
 
+    def compose(self, body: dict) -> dict:
+        """Fast preview of canvas elements: the drawing and each element's box, without planning the pen path."""
+        meta: list = []
+        d = self.resolve(body, meta, allow_empty=True)
+        b = d.bounds()
+        return {"drawing": d.to_json(), "bounds": None if b is None else [float(v) for v in b], "elements": meta}
+
     def preview(self, body: dict) -> dict:
-        d = self.resolve(body)
+        meta: list = []
+        d = self.resolve(body, meta, allow_empty=True)
+        if body.get("elements") is not None and not d.strokes:      # nothing drawable yet: still report each element's error
+            return {"drawing": {"name": "", "strokes": []}, "bounds": None, "estimated_s": 0.0, "warnings": [],
+                    "stats": {"strokes": 0, "draw_mm": 0.0}, "elements": meta}
         mp, real = self._mapping()
         live = bool(body.get("live"))
         opts = PlanOptions(dry_run=bool(body.get("dry_run")), speed_scale=float(body.get("speed_scale") or 1.0),
@@ -113,8 +162,11 @@ class JobManager:
         if not real:
             warnings.append("No reference set - time estimate uses an assumed reference.")
         est = self._estimate(p.estimated_s)
-        return {"drawing": d.to_json(), "bounds": [float(v) for v in d.bounds()],
-                "estimated_s": est["estimated_s"], "estimate": est, "warnings": warnings, "stats": p.stats}
+        out = {"drawing": d.to_json(), "bounds": [float(v) for v in d.bounds()],
+               "estimated_s": est["estimated_s"], "estimate": est, "warnings": warnings, "stats": p.stats}
+        if body.get("elements") is not None:
+            out["elements"] = meta
+        return out
 
     # ---------------------------------------------------------------- estimates
     def _transport(self) -> str:
@@ -152,13 +204,17 @@ class JobManager:
                                current_slot=None if slot is None else slot - 1)
             plan = make_plan(d, m.cfg, mp, opts)
             lines = [ln.text for ln in plan.lines]
-            problems = validate_gcode(lines, m.cfg, mp, z_axis=m.axis(m.cfg.servos.pen.axis),
-                                      start_outside=m.outside_safe_rect())
-            if problems:
-                p = problems[0]
-                raise MachineError(f"Safety check of the drawing: {p.message} (line {p.index + 1})",
-                                   "unsafe", 422)
+            self._check(lines, mp)
+            parts = None
+            if body.get("correct") and not live and not opts.dry_run:
+                why = self._camera_unready()
+                if why:
+                    m.log("warn", f"Live correction is off for this job: {why}")
+                else:
+                    parts = split_strokes(prepare(d, m.cfg, mp, opts), CHUNK_MM)
         self._plan, self._intended = plan, d
+        self._parts = parts
+        self._opts = opts
         emu = m._emulator()
         self._trace_from = len(emu.trace) if emu is not None else 0
         self._cancel.clear()
@@ -167,14 +223,40 @@ class JobManager:
         self.job = {"id": uuid.uuid4().hex[:8], "name": body.get("name") or d.name or "Job",
                     "state": "running", "dry_run": opts.dry_run, "progress": 0.0, "line": 0,
                     "total": len(lines), "elapsed_s": 0.0, "eta_s": self._est["estimated_s"],
-                    "estimated_s": self._est["estimated_s"], "message": ""}
+                    "estimated_s": self._est["estimated_s"], "message": "",
+                    "correction": None if parts is None else {"parts": len(parts), "checked": 0, "applied": 0,
+                                                              "last_mm": None, "max_mm": None}}
         self._t0 = time.monotonic()
-        self._thread = threading.Thread(target=self._run, args=(lines,), name="job", daemon=True)
+        target = self._run if parts is None else self._run_corrected
+        self._thread = threading.Thread(target=target, args=(lines,), name="job", daemon=True)
         self._thread.start()
         m.log("info", f"Job '{self.job['name']}' started ({len(lines)} lines, ~{plan.estimated_s:.0f} s)"
                       f"{' [dry run]' if opts.dry_run else ''}.")
         self._publish()
         return dict(self.job)
+
+    def _check(self, lines: list[str], mp: Mapping) -> None:
+        from .machine import MachineError
+        m = self.m
+        problems = validate_gcode(lines, m.cfg, mp, z_axis=m.axis(m.cfg.servos.pen.axis),
+                                  start_outside=m.outside_safe_rect())
+        if problems:
+            p = problems[0]
+            raise MachineError(f"Safety check of the drawing: {p.message} (line {p.index + 1})", "unsafe", 422)
+
+    def _camera_unready(self) -> str | None:
+        """Why the camera cannot correct the job right now (None: it can)."""
+        cam = self.m.camera
+        if cam is None or cam.source is None:
+            return "no camera is running."
+        if cam.geom is None:
+            return "the camera is not aligned to the board."
+        if not (cam.settings["markers"].get("gondola") or {}).get("enabled"):
+            return "the gondola marker is turned off."
+        tr = cam.track
+        if not tr or not tr.get("seen") or time.time() - tr.get("t", 0) > 3.0:
+            return "the camera does not see the gondola marker."
+        return None
 
     def _publish(self) -> None:
         if self.job:
@@ -222,9 +304,111 @@ class JobManager:
         finally:
             self._publish()
 
+    def _run_corrected(self, _lines: list[str]) -> None:
+        """Draw the job part by part; after each part the camera checks the pen and fixes the reference."""
+        from .machine import MachineError
+        m, job, base = self.m, self.job, self._opts
+        parts, plan, est = self._parts, self._plan, self._est
+        sp, factor = est.get("sim_speed", 1.0), est.get("factor", 1.0)
+        total_mm = sum(st.length() for d in parts for st in d.strokes) or 1.0
+        done_mm, done_lines = 0.0, 0
+        try:
+            with m._cmd_lock:
+                for i, part in enumerate(parts):
+                    last = i == len(parts) - 1
+                    slot = m.revolver_slot()
+                    opts = PlanOptions(dry_run=False, speed_scale=base.speed_scale, optimize=False, park_at_end=last,
+                                       start_phys=m.phys_xy(), current_slot=None if slot is None else slot - 1)
+                    mp = m._need_reference()
+                    p = make_plan(part, m.cfg, mp, opts)
+                    lines = [ln.text for ln in p.lines]
+                    try:
+                        self._check(lines, mp)
+                    except MachineError as exc:
+                        raise RuntimeError(exc.message) from exc
+                    part_mm = sum(st.length() for st in part.strokes)
+
+                    def progress(done: int, n: int, _b=done_mm, _l=done_lines, _pm=part_mm) -> None:
+                        frac = min(1.0, (_b + _pm * (done / n if n else 1.0)) / total_mm)
+                        job["line"], job["progress"] = _l + done, round(frac, 4)
+                        job["eta_s"] = round(eta_s(plan.estimated_s, frac * plan.estimated_s,
+                                                   (time.monotonic() - self._t0) * sp, factor) / sp, 1)
+                        self._publish()
+
+                    res = m.client.stream(lines, on_progress=progress, cancel=self._cancel, stop_on_error=True)
+                    if self._cancel.is_set():
+                        self._finish_cancel()
+                        return
+                    if not getattr(res, "ok", True):
+                        raise RuntimeError(f"Controller error: {getattr(res, 'message', '') or getattr(res, 'status', 'unknown')}")
+                    if not m.client.wait_idle(timeout=600.0, cancel=self._cancel):
+                        if self._cancel.is_set():
+                            self._finish_cancel()
+                            return
+                        raise RuntimeError("Timed out waiting for the job to finish.")
+                    done_mm += part_mm
+                    done_lines += len(lines)
+                    if not last:
+                        self._correct()
+            job["state"], job["progress"], job["eta_s"] = "done", 1.0, 0.0
+            c = job.get("correction") or {}
+            m.log("info", f"Job '{job['name']}' finished in {time.monotonic() - self._t0:.0f} s; camera checked "
+                          f"{c.get('checked', 0)}x, corrected {c.get('applied', 0)}x.")
+        except Exception as exc:  # noqa: BLE001
+            if job["state"] not in ("cancelled",):
+                job["state"], job["message"] = "error", str(exc)
+                m.log("error", f"Job aborted: {exc}")
+        finally:
+            self._publish()
+
+    def _correct(self) -> None:
+        """Measure the pen with the camera (gondola at rest, pen up) and move the reference there."""
+        from .machine import MachineError
+        m, c = self.m, self.job["correction"]
+        if self._camera_unready():
+            return
+        if self._cancel.wait(CORR_SETTLE_S / self._sim_speed()):
+            return
+        try:
+            meas = m.camera.measure_pen(frames=6, timeout=4.0)
+        except MachineError:
+            return
+        soll = m.phys_xy()
+        if soll is None:
+            return
+        dx, dy = meas["pen"][0] - soll[0], meas["pen"][1] - soll[1]
+        dev = float(np.hypot(dx, dy))
+        c["checked"] += 1
+        c["last_mm"] = round(dev, 2)
+        c["max_mm"] = round(max(dev, c["max_mm"] or 0.0), 2)
+        if meas["spread_mm"] > CORR_SPREAD_MM:
+            c["note"] = f"camera reading unsteady ({meas['spread_mm']:.1f} mm)"
+            return
+        if dev < self._corr_min_mm():
+            c["note"] = "on target"
+            return
+        if dev > CORR_MAX_MM:
+            c["note"] = f"{dev:.0f} mm is too far to be real"
+            m.log("warn", f"Camera: the pen seems {dev:.0f} mm off - too far to be real, the drawing is not shifted.")
+            return
+        if m.shift_reference(*meas["pen"]):
+            c["applied"] += 1
+            c["note"] = "corrected"
+            m.log("info", f"Live correction: pen was {dev:.1f} mm off (dx {dx:+.1f}, dy {dy:+.1f}) - corrected.")
+        else:
+            c["note"] = "the corrected position would leave part of the drawing area out of reach"
+
+    def _corr_min_mm(self) -> float:
+        """Deviation below which a correction would only follow camera noise."""
+        g = self.m.camera.geom if self.m.camera else None
+        return max(CORR_MIN_MM, 2.0 * float(getattr(g, "rms_mm", 0.0) or 0.0))
+
     def _finish_cancel(self) -> None:
         m, job = self.m, self.job
         if job["state"] == "error":                  # link_lost() already reported the real cause
+            return
+        if m.estopped:                               # never unlock or move a servo after an emergency stop
+            job["state"], job["message"] = "cancelled", "Emergency stop"
             return
         job["state"], job["message"] = "cancelled", "Cancelled"
         m.log("warn", "Job cancelled - lifting the pen.")

@@ -146,6 +146,33 @@ def _drop_shadows(cv2, lab: np.ndarray, fg: np.ndarray, bg: np.ndarray, crisp: n
             fg[sl][comp] = 0
 
 
+def _side_lab(lab: np.ndarray, p: np.ndarray, r: float) -> tuple[np.ndarray, np.ndarray]:
+    """Lab colour beside every point of path ``p``, ``r`` px off on each side -> (darker side, lighter side)."""
+    h, w = lab.shape[:2]
+    q = np.asarray(p, np.float32)
+    t = np.gradient(q, axis=0) if len(q) > 1 else np.zeros_like(q)
+    n = np.column_stack([-t[:, 1], t[:, 0]])
+    n /= np.maximum(np.hypot(n[:, 0], n[:, 1]), 1e-6)[:, None]
+
+    def at(pts: np.ndarray) -> np.ndarray:
+        x = np.clip(np.rint(pts[:, 0]).astype(np.int64), 0, w - 1)
+        y = np.clip(np.rint(pts[:, 1]).astype(np.int64), 0, h - 1)
+        return lab[y, x].astype(np.float32)
+
+    a, b = at(q + r * n), at(q - r * n)
+    a_dark = (a[:, 0] <= b[:, 0])[:, None]
+    return np.where(a_dark, a, b), np.where(a_dark, b, a)
+
+
+def is_shadow_rim(lab: np.ndarray, p: np.ndarray, ref: np.ndarray, r: float) -> bool:
+    """True when path ``p`` runs between the background and a darker shade of it (the soft rim
+    of a cast shadow). A lit body part against a dark background is never one."""
+    dark, light = _side_lab(lab, p, r)
+    dl, ll = float(np.median(dark[:, 0])), float(np.median(light[:, 0]))
+    chroma = max(float(np.median(np.hypot(s[:, 1] - ref[1], s[:, 2] - ref[2]))) for s in (dark, light))
+    return abs(ll - ref[0]) <= 10.0 and ref[0] - 3.0 > dl > 0.55 * ref[0] and chroma < 8.0
+
+
 def looks_like_photo(cv2, rgb: np.ndarray) -> bool:
     """True when a dark/light threshold would lose real edges (photos, renders, shaded art);
     False for two-tone images (line art, text, silhouettes) where nearly every edge is the
@@ -369,6 +396,8 @@ def trace_edges(cv2, rgb: np.ndarray, detail: int, simplify) -> list[np.ndarray]
                 silhouette.append(np.vstack([q, q[:1]]))
         cv2.drawContours(line, cs, -1, 1, thickness=max(5, int(round(side / 150))) | 1)
         outside = cv2.erode(fg.astype(np.uint8), np.ones((3, 3), np.uint8)) == 0
+        lab = cv2.cvtColor(cv2.GaussianBlur(rgb, (0, 0), 0.8), cv2.COLOR_RGB2Lab)
+        ref = np.median(lab[outside].astype(np.float32), axis=0)
         e = e & (line == 0)
     paths = link_paths(e)
     paths = bridge_gaps(paths, gap=max(3.0, side / 250))
@@ -381,8 +410,12 @@ def trace_edges(cv2, rgb: np.ndarray, detail: int, simplify) -> list[np.ndarray]
         if ln < min_len:
             continue
         ij = np.clip(np.rint(p).astype(np.int64), 0, [w - 1, h - 1])
-        if outside is not None and outside[ij[:, 1], ij[:, 0]].mean() > 0.5                 and crisp[ij[:, 1], ij[:, 0]].mean() < 0.6:
-            continue                                                # beside the object: soft shadow rims
+        # beside the object: soft shadow rims. Only real shadow rims (background next to a darker
+        # shade of it) go - the background flood can also swallow a dimly lit body part, whose
+        # lines must stay (else they vanish as soon as higher detail splits them off the object)
+        if outside is not None and outside[ij[:, 1], ij[:, 0]].mean() > 0.5 \
+                and crisp[ij[:, 1], ij[:, 0]].mean() < 0.6 and is_shadow_rim(lab, p, ref, max(3.0, side / 300)):
+            continue
         contrast = float(mag[ij[:, 1], ij[:, 0]].mean()) / hi
         scored.append((ln * min(contrast, 3.0), ln, p))
     scored.sort(key=lambda t: -t[0])

@@ -15,7 +15,7 @@
     POST   /api/camera/auto-setup?pick_camera=1 -> {camera, board (applied), motors (measured, not applied), errors}
     GET    /api/camera/motors/suggest       -> {image_points, board_points}  (motor bodies, not applied)
     POST   /api/camera/gondola/locate {apply?} -> {pen, belts, contrast, ok, error?} (+ state when applied as reference)
-    GET    /api/drawing-area/suggest        -> {rect, margins} largest usable area for the configured anchors
+    POST   /api/drawing-area/fit            -> config  (fits the drawing area to the motors, keeps it following them)
     POST   /api/camera/anchors {left:[u,v], right:[u,v], z_mm?, apply?} -> measured anchors vs config (+ config)
     POST   /api/camera/queue-job {job body}  -> {queued}  (starts once nobody stands at the board) ; DELETE cancels
     POST   /api/camera/lens/capture {cols, rows} | /lens/compute {square_mm} ; DELETE /api/camera/lens
@@ -162,16 +162,10 @@ def register_camera_routes(app: FastAPI, m, svc: CameraService) -> None:
     async def cam_auto_setup(pick_camera: int = 1):
         return await run(svc.auto_setup, bool(pick_camera))
 
-    @app.get("/api/drawing-area/suggest")
-    async def drawing_area():
-        from .drawarea import suggest_area
-
-        def go():
-            try:
-                return suggest_area(m.cfg)
-            except ValueError as exc:
-                raise MachineError(str(exc), "not_found", 422) from exc
-        return await run(go)
+    @app.post("/api/drawing-area/fit")
+    async def drawing_area_fit():
+        """Fit the drawing area to the configured motor positions and keep it following them (board.area_auto)."""
+        return await run(m.fit_area)
 
     @app.post("/api/camera/gondola/locate")
     async def cam_gondola(body: dict[str, Any] | None = None):

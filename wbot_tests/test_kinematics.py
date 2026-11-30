@@ -90,7 +90,7 @@ def test_servo_model_windows():
     assert pen.pulse_us(60) == pytest.approx(1500 + 60 * 1000 / 180)
     rev = ServoModel(CFG.servos.revolver)
     assert (rev.fw_min_us, rev.fw_max_us) == (1134, 1866)
-    assert [rev.axis_value(a) for a in CFG.servos.revolver.slots_deg] == pytest.approx([5.89, 66.0, 126.11], abs=0.02)
+    assert [rev.axis_value(a) for a in CFG.servos.revolver.slots_deg] == pytest.approx([-60.11, 0.0, 60.11], abs=0.02)
     with pytest.raises(ServoLimitError):
         pen.axis_value(95)
     with pytest.raises(ServoLimitError):

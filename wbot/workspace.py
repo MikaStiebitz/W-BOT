@@ -91,24 +91,3 @@ def analyze(cfg: Config, rect=None, step: float = 10.0) -> WorkspaceReport:
     return WorkspaceReport((xmin, ymin, xmax, ymax), float(amp[ia]), tuple(p[ia]), float(tmin[it]),
                            tuple(p[it]), float(ten.max()))
 
-
-def suggest_rect(cfg: Config, max_amp: float = 5.0, min_tension_n: float = 0.2,
-                 step: float = 10.0) -> tuple[float, float, float, float]:
-    """Largest board-centred rectangle (equal side margins, bottom = board margin) in which
-    amplification <= max_amp and both belts carry >= min_tension_n."""
-    b = cfg.board
-    xs, ys = np.arange(0, b.width_mm + 1e-9, step), np.arange(0, b.height_mm + 1e-9, step)
-    p = np.array([[x, y] for x in xs for y in ys])
-    ok = (amplification(cfg, p) <= max_amp) & (tensions(cfg, p).min(axis=1) >= min_tension_n)
-    best, ybot = None, cfg.board_margins()[2]
-    for xm in np.arange(b.margin_mm, b.width_mm / 2, step):
-        for ytop in np.arange(b.height_mm - b.margin_mm, b.height_mm / 2, -step):
-            sel = (p[:, 0] >= xm) & (p[:, 0] <= b.width_mm - xm) & (p[:, 1] >= ybot) & (p[:, 1] <= ytop)
-            if sel.any() and ok[sel].all():
-                area = (b.width_mm - 2 * xm) * (ytop - ybot)
-                if best is None or area > best[0]:
-                    best = (area, xm, ytop)
-                break               # lower ytop only shrinks the area for this xm
-    if best is None:
-        raise ValueError("no usable area with these limits")
-    return (float(best[1]), float(ybot), float(b.width_mm - best[1]), float(best[2]))

@@ -100,7 +100,7 @@ def test_preview_and_job_carry_the_estimate_and_the_job_teaches_the_history(clie
     pv = c.post("/api/preview", json=body).json()
     assert pv["estimate"]["sim_speed"] == 60 and pv["estimated_s"] == pytest.approx(pv["estimate"]["raw_s"] / 60, rel=0.01)
     job = c.post("/api/jobs", json=body).json()
-    assert job["estimated_s"] == pytest.approx(pv["estimated_s"], rel=0.01)
+    assert job["estimated_s"] == pytest.approx(pv["estimated_s"], rel=0.01, abs=0.11)   # both rounded to 0.1 s
     done = _wait(c)
     assert done["state"] == "done" and done["eta_s"] == 0
     rec = m.jobs.history.records[-1]

@@ -56,8 +56,6 @@ Linux/macOS: use `.venv/bin/python` instead. Real hardware, Wi-Fi, calibration, 
 | `cad/` | Fusion archive, print-ready STL, Bambu Studio 3MF projects |
 | `docs/` | Build and software documentation |
 
-`wbbot/`, `web/` and `tests/` are the previous generation of the software and are being phased out.
-
 ## Status: early days 🚧
 
 W-BOT is a **work in progress**. The software runs end to end against the simulator, and gondola V2 and the frame parts are designed and collision-checked. Fit tests are printed; the full machine is still being validated on real hardware, so parts, dimensions and docs will change. Issues, ideas and build reports are very welcome.
