@@ -18,6 +18,10 @@ Hardware versions live in their own folder (`v1.0/`, `v1.1/`, …). Software cha
 - "Show writing" overlay and a check before drawing over existing writing (camera)
 - Whiteboard quiz over MCP and a check against writing already on the board (camera)
 - Emergency stop can be cleared from the UI ("Reset and continue", `POST /api/estop/clear`): resets and unlocks the controller and forgets the stop, no server restart needed
+- Live correction with the camera: long drawings run in parts and the pen position is re-measured and corrected between parts
+- Gondola tracking uses the tilt from the kinematic model (sim error 4.6 mm -> 0.75 mm)
+- Parking beside the drawing, pen-colour split for coloured images, motor setup with automatic drawing area, firmware flashing helper
+- Removed the old `wbbot` package, the React `web/` UI, the old `tests/` and the dev mock server; the only entry point is now `wbot`
 - New slider look; tests run against the built-in defaults instead of the local `config/wbot.yaml`
 
 ## v1.0 — 2026-11-20

@@ -43,6 +43,7 @@ function mountTabs() {
   }
   tabs.addEventListener('keydown', (e) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();                        // the Move tab's arrow-key jog must not see this key
     const vis = TABS.filter((t) => !btns[t.id].hidden), i = vis.findIndex((t) => t.id === store.get('tab'));
     const n = vis[(i + (e.key === 'ArrowRight' ? 1 : vis.length - 1)) % vis.length];
     select(n.id); btns[n.id].focus();

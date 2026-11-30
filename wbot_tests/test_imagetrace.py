@@ -42,6 +42,19 @@ def test_single_pen_goes_to_the_chosen_slot():
     assert set(r.info["pens"]) == {2}
 
 
+def test_crop_keeps_only_the_chosen_part_also_with_multicolour():
+    cfg = load_config()
+    r = trace_image(_png(), cfg, TraceOptions(mode="lines", use_pen_colors=True, crop=(0.55, 0.0, 1.0, 1.0)))
+    assert set(r.info["pens"]) == {1}              # the black ring is cropped away, only the red line is left
+    assert r.info["pixels"] == [270, 400]
+    with pytest.raises(ImageError, match="too small"):
+        trace_image(_png(), cfg, TraceOptions(crop=(0.5, 0.5, 0.505, 0.9)))
+    m = Machine(cfg)
+    with TestClient(create_app(m, serve_ui=False)) as c:
+        r = c.post("/api/import", files={"file": ("a.png", _png(), "image/png")}, data={"options": '{"mode": "lines", "crop": [0.55, 0, 1, 1]}'})
+        assert r.status_code == 200 and r.json()["info"]["pixels"] == [270, 400]
+
+
 def test_blank_and_broken_images_give_clear_errors():
     blank = io.BytesIO()
     Image.new("RGB", (100, 100), "white").save(blank, "PNG")
@@ -143,3 +156,49 @@ def test_shading_hatches_dark_areas_in_long_strokes():
     extra = len(shaded.drawing.strokes) - len(plain.drawing.strokes)
     assert shaded.drawing.length() > plain.drawing.length() * 1.2
     assert 0 < extra <= 3                                            # one zigzag stroke per dark patch
+
+
+def test_multicolour_picks_the_pens_that_fit_the_image():
+    cfg = load_config()                                   # pens: black, red, blue
+    three = trace_image(_png("blue"), cfg, TraceOptions(mode="lines", use_pen_colors=True, colors=3))
+    assert set(three.info["pens"]) == {0, 1, 2}
+    two = trace_image(_png(), cfg, TraceOptions(mode="lines", use_pen_colors=True, colors=2))
+    assert set(two.info["pens"]) == {0, 1} and set(two.info["palette"]) == {0, 1}
+    one = trace_image(_png("blue"), cfg, TraceOptions(mode="outline", use_pen_colors=True, colors=1))
+    assert len(one.info["pens"]) == 1                     # everything with the one best-fitting pen
+
+
+def test_multicolour_photo_colours_each_edge():
+    import numpy as np
+    yy, xx = np.mgrid[0:400, 0:600]
+    a = np.full((400, 600, 3), 235, np.uint8)
+    a[((xx - 200) ** 2 + (yy - 200) ** 2) < 90 ** 2] = (200, 30, 30)
+    a[((xx - 420) ** 2 + (yy - 220) ** 2) < 80 ** 2] = (30, 60, 190)
+    r = trace_image(a, load_config(), TraceOptions(mode="photo", use_pen_colors=True))
+    by_pen = {s.color: s for s in r.drawing.strokes}
+    assert set(by_pen) == {1, 2}                          # red circle with the red pen, blue with the blue one
+    assert by_pen[1].pts[:, 0].mean() < by_pen[2].pts[:, 0].mean()
+
+
+def test_only_real_shadow_rims_count_as_shadows():
+    """Lines beside the found object are dropped only when they separate the background from a
+    darker shade of it. A dimly lit body part that the background flood swallowed (dark photo,
+    dark backdrop) keeps its lines - before, they vanished as soon as higher detail split them
+    off the object."""
+    import numpy as np
+    from wbot.imagetrace_edges import is_shadow_rim
+    ref = np.array([120.0, 128.0, 128.0])                           # 8 bit Lab of the background
+    path = np.column_stack([np.full(40, 50.0), np.arange(10, 50, dtype=float)])   # vertical line at x = 50
+
+    def scene(right_l: float) -> np.ndarray:
+        lab = np.empty((60, 100, 3), np.uint8)
+        lab[:] = ref.astype(np.uint8)
+        lab[:, 50:, 0] = right_l
+        return lab
+
+    assert is_shadow_rim(scene(95), path, ref, 3.0)                  # soft cast shadow on the floor
+    assert not is_shadow_rim(scene(200), path, ref, 3.0)             # lit body part against the backdrop
+    assert not is_shadow_rim(scene(20), path, ref, 3.0)              # black object, much darker than a shadow
+    backdrop = scene(150)                                            # dark backdrop, lit skin
+    backdrop[:, :50, 0] = 20
+    assert not is_shadow_rim(backdrop, path, np.array([20.0, 128.0, 128.0]), 3.0)

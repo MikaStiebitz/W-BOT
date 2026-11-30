@@ -306,7 +306,8 @@ class ClientBase:
                         break
                     raw = bytes(buf[:i])
                     del buf[:i + 1]
-                    self._handle_line(raw.decode("utf-8", errors="replace").strip("\r \t"))
+                    text = raw.decode("utf-8", errors="replace")
+                    self._handle_line(text.strip("\r \t"), raw=text.rstrip("\r"))
                 if len(buf) > 4096:           # no newline in 4 KiB: garbage, keep memory bounded
                     del buf[:]
             if self.polling and self._watchdog_s and now - self._last_rx_t > self._watchdog_s:
@@ -325,7 +326,8 @@ class ClientBase:
                 log.warning("dropping unanswered line %r", head.text)
                 self._cv.notify_all()
 
-    def _handle_line(self, line: str) -> None:
+    def _handle_line(self, line: str, raw: str | None = None) -> None:
+        # ``raw`` keeps the leading blanks: the YAML of ``$CD`` is only readable with its indentation
         ev = proto.parse_line(line)
         if ev is None:
             return
@@ -353,7 +355,7 @@ class ClientBase:
             else:                              # Message / Reply
                 self._recent.append(line)
                 if self._pending and self._pending[0].collect:
-                    self._pending[0].lines.append(line)
+                    self._pending[0].lines.append(raw if raw is not None else line)
                 if isinstance(ev, proto.Message):
                     if ev.kind in ("ERR", "ERROR"):
                         self._last_error = ev.text

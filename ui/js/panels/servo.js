@@ -7,7 +7,7 @@ import { run, gate, toast, reportError } from '../ui.js';
 import { numField, slider, toggle, swatch } from '../widgets.js';
 import { caps } from '../caps.js';
 
-export const pulseUs = (spec, deg) => (spec?.center_us ?? 1500) + (spec?.us_per_deg ?? 5.5556) * deg;
+export const pulseUs = (spec, deg) => (spec?.center_us ?? 1500) + (spec?.us_per_deg ?? 5.5556) * (deg + (spec?.trim_deg ?? 0));
 
 /** Sends only the latest value; while a request is running, newer values are held back. */
 function latest(fn) {
@@ -33,7 +33,7 @@ export function mountServo(root) {
   const penPulse = h('div', { class: 'pulse' });
   const penSl = slider({ min: -44, max: 44, step: 'any', value: 0, label: 'Pen angle' });
   const penNum = numField({ label: 'Angle', unit: '°', step: 0.5, value: 0, cls: 'angle-in' });
-  const penLive = toggle({ label: 'Live while dragging', checked: true });
+  const penLive = toggle({ label: 'Live while dragging', checked: false });
   const penIs = h('div', { class: 'field-hint' });
   const penNote = note();
   const sendPen = latest((a) => api.pen(a));
@@ -106,6 +106,9 @@ export function mountServo(root) {
   });
   stopSeq.addEventListener('click', () => { seqStop = true; seqInfo.textContent = 'Stopping after the current step …'; });
 
+  root.append(sect('Calibrate the servos',
+    h('p', { class: 'muted', style: { fontSize: '14px' } }, 'Own page without the board: set pen up/down and the revolver slots by angle, find the right range, try the colour change and save it all to the config.'),
+    h('a', { class: 'btn primary', href: '/servo/', target: '_blank', rel: 'noopener' }, icon('send'), 'Open the servo calibration page')));
   root.append(
     sect('Pen servo (servo B, axis Z)',
       h('div', { class: 'row', style: { alignItems: 'center' } }, penPulse, h('span', { class: 'grow' }), penNum.el),

@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import os
 import threading
 import time
 from pathlib import Path
@@ -19,13 +20,13 @@ from .errors import MachineError
 from .machine_motion import MotionMixin
 from .machine_reference import ReferenceMixin
 from .machine_sim import SimMixin
-from .config import Config, deep_update, dump_config, load_config, save_config
+from .config import Config, area_inputs, deep_update, derive_patch, load_config, save_config
 from .kinematics import KinematicsError, Mapping
 from .safety import PEN_TOL_DEG, pen_state_after, validate_gcode
 from .servo import ServoModel
 
 log = logging.getLogger(__name__)
-STATE_DIR = Path(__file__).resolve().parent.parent / "config" / "state"
+STATE_DIR = Path(os.environ.get("WBOT_STATE_DIR") or Path(__file__).resolve().parent.parent / "config" / "state")
 REFERENCE_FILE = STATE_DIR / "reference.json"
 FAKE_REFERENCE_FILE = STATE_DIR / "reference-fakeboard.json"   # loopback boards (sim-server) never touch the real one
 LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
@@ -146,6 +147,7 @@ class Machine(ReferenceMixin, MotionMixin, SimMixin):
             self.conn_status = "connected"
             self.firmware_name = getattr(info, "firmware", None) or getattr(info, "version", None)
             self.mapping, self.reference = None, None
+            self.__dict__.pop("_win_cache", None)
             self._sim_trace_sent = 0
             self.pen_known = False
             self.sim_opts = dict(sim or {})
@@ -164,6 +166,13 @@ class Machine(ReferenceMixin, MotionMixin, SimMixin):
         host = (host or w.host or "").strip()
         if not host:
             raise MachineError("No host specified for the WiFi connection.", "no_host", 400)
+        if w.last_ip and host != w.last_ip:       # .local names often do not resolve on Windows: fall back to the saved IP
+            import socket
+            try:
+                socket.getaddrinfo(host, None)
+            except OSError:
+                self.log("info", f"'{host}' does not resolve - using the saved board IP {w.last_ip}.")
+                host = w.last_ip
         try:
             proto = normalize_protocol(protocol or w.protocol)
             if port in (None, "", 0):
@@ -210,6 +219,7 @@ class Machine(ReferenceMixin, MotionMixin, SimMixin):
             self.conn_status, self.transport, self.port = "disconnected", None, None
             self.host = self.protocol = None
             self.mapping, self.reference = None, None
+            self.__dict__.pop("_win_cache", None)
         self._emit({"type": "trace", "data": {"clear": True}})
         self.log("info", "Disconnected.")
         return self.state()
@@ -360,6 +370,8 @@ class Machine(ReferenceMixin, MotionMixin, SimMixin):
     # ----------------------------------------------------------------- guards
     def _ready_for_motion(self, *, allow_busy_job: bool = False) -> None:
         self._require_conn()
+        if self.estopped:
+            raise MachineError("Emergency stop is active - clear it first.", "estopped", 409)
         if self.jobs and self.jobs.running and not allow_busy_job:
             raise MachineError("A job is running - pause or cancel it first.", "job_running")
         ms, alarm = self.machine_state()
@@ -474,19 +486,70 @@ class Machine(ReferenceMixin, MotionMixin, SimMixin):
         if self.client is not None and (self.jobs and self.jobs.running):
             raise MachineError("Not possible while a job is running.", "job_running")
         try:
+            patch = derive_patch(self.cfg, patch)
             new = deep_update(self.cfg, patch)
+            margins_given = any(k.startswith("margin_") for k in (patch.get("board") or {}))
+            turned_on = new.board.area_auto and not self.cfg.board.area_auto
+            if new.board.area_auto and not margins_given and (turned_on or area_inputs(new) != area_inputs(self.cfg)):
+                new = self._fit_area(new)          # the drawing area follows the motor positions
+        except MachineError:
+            raise
         except Exception as exc:  # noqa: BLE001
             raise MachineError(f"Invalid configuration: {exc}", "bad_config", 422) from exc
-        self.cfg = new
-        if self.mapping is not None and self.reference:        # geometry may have changed
-            self.mapping = Mapping.from_config(new, tuple(self.reference["physical"]),
-                                               tuple(self.reference["firmware"]))
+        return self._commit_config(new)
+
+    def _commit_config(self, new: Config) -> dict:
+        mapping = self.mapping
+        if mapping is not None and self.reference:             # geometry may have changed
+            try:
+                mapping = Mapping.from_config(new, tuple(self.reference["physical"]),
+                                              tuple(self.reference["firmware"]))
+            except KinematicsError as exc:                     # refuse before anything changed
+                raise MachineError(f"With these values the gondola position cannot be computed: {exc}",
+                                   "bad_config", 422) from exc
+        self.cfg, self.mapping = new, mapping
         if self.persist:
             try:
                 save_config(new, self.config_path)
             except OSError as exc:
                 self._warn(f"The configuration could not be saved: {exc}")
         return self.config_json()
+
+    def _fit_area(self, cfg: Config) -> Config:
+        """``cfg`` with the margins of the largest usable drawing area for its motor positions."""
+        from .drawarea import suggest_area
+        try:
+            area = suggest_area(cfg)
+        except ValueError as exc:
+            self._warn(f"The drawing area was not adjusted: {exc}. Set the margins by hand (More, Settings).")
+            return cfg
+        x0, y0, x1, y1 = area["rect"]
+        self.log("info", f"Drawing area fitted to the motor positions: X {x0:.0f}...{x1:.0f}, Y {y0:.0f}...{y1:.0f} mm.")
+        return deep_update(cfg, {"board": area["margins"]})
+
+    def fit_area(self) -> dict:
+        """Switch the automatic drawing area on and fit it to the current motor positions now."""
+        if self.jobs and self.jobs.running:
+            raise MachineError("Not possible while a job is running.", "job_running")
+        try:
+            new = self._fit_area(deep_update(self.cfg, {"board": {"area_auto": True}}))
+        except Exception as exc:  # noqa: BLE001
+            raise MachineError(f"The drawing area could not be fitted: {exc}", "bad_config", 422) from exc
+        return self._commit_config(new)
+
+    def firmware_check(self) -> dict:
+        """Compare the config the board is running (``$CD``, read only) with what this host expects."""
+        from .fluidnc_config import has_errors, verify_dump
+        self._require_conn()
+        if self.transport == "sim":            # the simulator has no firmware file to compare
+            return {"ok": None, "transport": "sim", "issues": [],
+                    "note": "The simulator has no firmware config; it follows the host config at connect."}
+        with self._cmd():
+            dump = "\n".join(self.client.query("$CD", timeout=10.0))
+        issues = verify_dump(self.cfg, dump)
+        return {"ok": not has_errors(issues), "transport": self.transport,
+                "issues": [{"severity": i.severity, "key": i.key, "message": i.message_de,
+                            "expected": i.expected, "actual": i.actual} for i in issues]}
 
     def firmware_config_text(self) -> str:
         from .fluidnc_config import generate_firmware_config
@@ -516,16 +579,9 @@ class Machine(ReferenceMixin, MotionMixin, SimMixin):
     def job_info(self) -> dict | None:
         return self.jobs.info() if self.jobs else None
 
-    def import_svg(self, data: bytes, name: str) -> dict:
-        return self._jobs().import_svg(data, name)
-
     def import_file(self, data: bytes, name: str, options: dict | None = None) -> dict:
         """SVG or raster image -> {drawing, info?, warnings?} (the kind is detected from the content)."""
         head = data[:2048].lstrip().lower()
         if head.startswith(b"<svg") or head.startswith(b"<?xml") or b"<svg" in head:
             return self._jobs().import_svg(data, name)
         return self._jobs().import_image(data, name, options)
-
-    @property
-    def dump(self) -> str:
-        return dump_config(self.cfg)

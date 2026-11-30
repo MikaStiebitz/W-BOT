@@ -15,7 +15,7 @@ const f2 = (v) => fmt(v, 2);
 
 export function mountCalibration(root) {
   const grid = { nx: 5, ny: 4, inset: 20, ...lsGet('wbot-calib-grid', {}) };
-  let targets = [], pattern = null, rows = [], result = null, hot = null, applied = false;
+  let targets = [], pattern = null, rows = [], result = null, hot = null, applied = false, crossJobId = null;
   const sig = () => `${grid.nx}x${grid.ny}@${grid.inset}`;
   const saved = () => lsGet('wbot-calib', {});
   const sect = (title, ...kids) => h('div', { class: 'sect' }, h('div', { class: 'sect-h' }, h('h2', null, title)), ...kids);
@@ -54,6 +54,7 @@ export function mountCalibration(root) {
       if (!ok) return;
     }
     const job = await api.startJob({ pattern, dry_run: dry });
+    crossJobId = job?.id ?? null;
     store.set({ job });
     toast(dry ? 'Dry run started.' : 'Drawing crosses.', 'ok');
   }
@@ -72,7 +73,7 @@ export function mountCalibration(root) {
     const r = await api.cameraMeasure({ targets, arm_mm: grid.inset });
     let n = 0;
     r.points.forEach((q, i) => { if (q.measured && rows[i]) { rows[i].xi.value = fmt(q.measured[0], 2); rows[i].yi.value = fmt(q.measured[1], 2); n++; } });
-    const hidden = r.points.filter((q) => ['verdeckt', 'hidden', 'occluded'].includes(q.status)).length;
+    const hidden = r.points.filter((q) => ['hidden', 'occluded'].includes(q.status)).length;
     toast(`Camera: ${n} of ${r.total} crosses measured${hidden ? `, ${hidden} hidden by the gondola (move the gondola away and retry)` : ''}.`, n ? 'ok' : 'error');
     for (const w of r.warnings ?? []) toast(w, 'info');
     changed();
@@ -199,13 +200,13 @@ export function mountCalibration(root) {
     const fitWhy = !c.connected ? 'Not connected. The fit needs the machine position reference.' : !c.referenced ? 'No position reference set.' : meas.length < 3 ? 'Enter at least 3 points (X and Y).' : '';
     gate(fitBtn, fitWhy); fitNote.textContent = fitWhy;
     const cam = store.get('camera');
-    gate(camBtn, !cam?.calibrated ? 'First choose and calibrate a camera in the Camera tab.' : '');
+    gate(camBtn, !cam?.calibrated ? 'First choose and align a camera in More › Camera.' : '');
     const hasFix = !!result && !result.stale && !applied && (Object.keys(result.patch ?? {}).length || result.reference_correction?.some((v) => v));
     const applyWhy = !result ? 'Fit first.' : result.stale ? 'Measurements changed or already applied. Fit again first.' : !hasFix ? 'No correction suggested.' : '';
     gate(applyBtn, applyWhy); applyBtn.classList.toggle('primary', !applyWhy); applyNote.textContent = applyWhy;
     paintResult(); paintRows();
     const job = store.get('job');
-    if (job && ['planning', 'running', 'paused'].includes(job.state) && /Messkreuz|crosshair|calibration|cross/i.test(job.name ?? '')) {
+    if (job && ['planning', 'running', 'paused'].includes(job.state) && job.id === crossJobId) {
       bar.style.transform = `scaleX(${Math.min(1, job.progress ?? 0)})`; jobLine.textContent = `${fmt((job.progress ?? 0) * 100, 0)} %, about ${fmtDur(job.eta_s)} left`;
     } else { bar.style.transform = 'scaleX(0)'; jobLine.textContent = ''; }
   }

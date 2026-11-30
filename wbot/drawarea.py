@@ -1,10 +1,12 @@
 """The allowed drawing area that fits the motors where they really are.
 
-``workspace.suggest_rect`` looks for a rectangle centred on the board. When the motors are not at the
+The old centred-rectangle search looked for a rectangle centred on the board. When the motors are not at the
 board corners (measured by the camera, or simply mounted elsewhere) the usable region - between and
 below the motors, where both belts pull and small belt errors stay small - is off-centre. This finds
 the largest axis-aligned rectangle of grid cells that are inside the board margin, reachable with an
-error amplification <= ``max_amp`` and a belt tension >= ``min_tension_n`` on both belts.
+error amplification <= ``max_amp``, a belt tension >= ``min_tension_n`` on both belts and both belts
+at least ``motion.min_belt_angle_deg`` + 3 deg above horizontal (flatter belts let the gondola tilt and swing:
+that is the real upper limit, lowest in the middle between the motors).
 """
 from __future__ import annotations
 
@@ -45,7 +47,8 @@ def suggest_area(cfg: Config, max_amp: float = 5.0, min_tension_n: float = 0.2, 
     with np.errstate(all="ignore"):
         amp = amplification(cfg, p)
         ten = tensions(cfg, p).min(axis=1)
-    ok = (np.isfinite(amp) & (amp <= max_amp) & (ten >= min_tension_n)).reshape(gy.shape)
+    ok = (np.isfinite(amp) & (amp <= max_amp) & (ten >= min_tension_n)
+          & (cfg.belt_angles(p).min(axis=1) >= cfg.motion.min_belt_angle_deg + 3.0)).reshape(gy.shape)
     r = _largest_rectangle(ok)
     if r is None:
         raise ValueError("no usable drawing area with these motor positions")

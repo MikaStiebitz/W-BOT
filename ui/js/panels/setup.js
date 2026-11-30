@@ -4,7 +4,6 @@ import { icon } from '../icons.js';
 import { store, viewing } from '../store.js';
 import { api } from '../api.js';
 import { run, gate, toast, notice, confirmDialog } from '../ui.js';
-import { segmented, numField } from '../widgets.js';
 import { caps } from '../caps.js';
 import { connectBody } from '../simopts.js';
 import { mountCameraView } from '../camera-view.js';
@@ -12,6 +11,7 @@ import { refreshCamera } from '../camera.js';
 
 const xy = (v) => `${fmt(v[0], 0)} | ${fmt(v[1], 0)}`;
 const MARK = { idle: '○', run: '…', ok: '✓', warn: '!', err: '✕' };
+const openMore = (id) => window.dispatchEvent(new CustomEvent('wbot:open-more', { detail: id }));
 
 export function mountSetup(root) {
   const sect = (title, ...kids) => h('div', { class: 'sect' }, title ? h('div', { class: 'sect-h' }, h('h2', null, title)) : null, ...kids);
@@ -33,18 +33,8 @@ export function mountSetup(root) {
   const goBtn = h('button', { class: 'btn primary big', type: 'button' }, icon('target'), 'Set up automatically');
   const goNote = h('div', { class: 'gate-note', role: 'status' });
 
-  /* ---------- Camera source ---------- */
+  /* ---------- Camera (the source itself is chosen in More > Camera) ---------- */
   const cur = () => store.get('camera')?.settings?.source ?? { kind: 'none' };
-  const kind = segmented({ label: 'Camera source', fill: true, value: cur().kind ?? 'none', options: [
-    { value: 'device', label: 'Webcam' }, { value: 'url', label: 'Stream' }, { value: 'sim', label: 'Simulator', title: 'A virtual camera that films the simulator' }, { value: 'none', label: 'Off' }],
-  onChange: (v) => (v === 'device' ? findDevices() : setSource({ kind: v })) });
-  const devs = h('div', { class: 'cam-devs' });
-  const url = h('input', { type: 'text', placeholder: 'http://192.168.1.50:8080/video', 'aria-label': 'Stream address' });
-  const urlBtn = h('button', { class: 'btn', type: 'button' }, 'Use stream');
-  urlBtn.addEventListener('click', () => run(urlBtn, () => setSource({ kind: 'url', url: url.value.trim() })));
-  const urlRow = h('div', { class: 'row' }, h('div', { class: 'field', style: { flex: '1 1 200px' } }, url), urlBtn);
-  const camStatus = h('div', { class: 'muted', role: 'status', style: { fontSize: '13px' } });
-
   async function setSource(src) {
     store.set({ camera: await api.cameraPut({ source: { ...cur(), ...src } }) });
     await waitForFrame();
@@ -59,24 +49,6 @@ export function mountSetup(root) {
     }
     return false;
   }
-  let devList = [];
-  function paintDevs() {
-    devs.replaceChildren(...(devList.length ? devList.map((d) => h('button', { class: 'cam-dev', type: 'button', 'aria-pressed': String(cur().kind === 'device' && cur().index === d.index),
-      onClick: (e) => run(e.currentTarget, () => setSource({ kind: 'device', index: d.index, width: 1920, height: 1080 })) },
-    h('img', { src: d.thumb, alt: `Preview of camera ${d.index}` }), h('b', null, `Camera ${d.index}`), h('span', { class: 'muted' }, d.blank ? 'no picture (virtual?)' : `${d.size[0]} × ${d.size[1]}`))) : []));
-  }
-  async function findDevices() {
-    devs.replaceChildren(h('span', { class: 'muted' }, 'Looking for cameras … (a few seconds)'));
-    try {
-      devList = await api.cameraDevices();
-      if (!devList.length) devs.replaceChildren(h('span', { class: 'muted' }, 'No camera found. Plug in a webcam and try again.')); else paintDevs();
-    } catch { devs.replaceChildren(); }
-    return devList;
-  }
-  const camBox = h('details', { class: 'more' }, h('summary', null, 'Camera source'),
-    h('div', { class: 'stack more-body' }, kind.el, devs, urlRow, camStatus));
-  camBox.addEventListener('toggle', () => { if (camBox.open && cur().kind === 'device' && !devList.length) findDevices(); });   // previews of every camera, black ones marked
-
   /* ---------- Live view + motor result ---------- */
   const viewBox = h('div');
   const view = mountCameraView(viewBox);
@@ -95,9 +67,10 @@ export function mountSetup(root) {
         h('div', { class: 'stat' }, h('b', null, xy(m.anchor_right)), h('span', null, `Right motor (config ${xy(m.config_right)})`)),
         h('div', { class: 'stat' }, h('b', null, `± ${fmt(m.uncertainty_mm, 0)} mm`), h('span', null, 'Measurement accuracy'))),
       h('p', { class: 'muted', style: { fontSize: '14px' } }, m.applied ? 'Applied. The drawing geometry now uses these positions.'
-        : `The saved motor positions are off by ${fmt(big, 0)} mm. Drag the two points in the picture if they are not on the pulley centres, then apply.`),
+        : m.found === false ? 'The motors were not found automatically. The two points sit where the saved settings expect them: drag them onto the pulley centres, or type the positions in under "Motor positions", then apply.'
+          : `The saved motor positions are off by ${fmt(big, 0)} mm. Drag the two points in the picture if they are not on the pulley centres, then apply.`),
       ...(m.warnings ?? []).map((w) => h('div', { class: 'note warn' }, w)),
-      m.applied ? null : h('div', { class: 'grid2' }, applyBtn, remeasureBtn));
+      m.applied ? '' : h('div', { class: 'grid2' }, applyBtn, remeasureBtn));
   }
   const applyBtn = h('button', { class: 'btn primary', type: 'button' }, icon('save'), 'Apply motor positions');
   const remeasureBtn = h('button', { class: 'btn', type: 'button' }, 'Measure again');
@@ -111,7 +84,7 @@ export function mountSetup(root) {
   applyBtn.addEventListener('click', () => run(applyBtn, async () => {
     const pts = motors.image_points;
     const ok = await confirmDialog({ title: 'Apply the measured motor positions?',
-      text: `Left ${xy(motors.config_left)} → ${xy(motors.anchor_left)} mm, right ${xy(motors.config_right)} → ${xy(motors.anchor_right)} mm. Every drawing is pre-distorted with these positions from now on.${motors.area?.rect ? ` The drawing area is adjusted to fit: X ${fmt(motors.area.rect[0], 0)}…${fmt(motors.area.rect[2], 0)}, Y ${fmt(motors.area.rect[1], 0)}…${fmt(motors.area.rect[3], 0)} mm.` : ''}`, ok: 'Apply' });
+      text: `Left ${xy(motors.config_left)} → ${xy(motors.anchor_left)} mm, right ${xy(motors.config_right)} → ${xy(motors.anchor_right)} mm. Every drawing is pre-distorted with these positions from now on.${motors.area?.rect ? (motors.area_follows !== false ? ` The drawing area is adjusted to fit: X ${fmt(motors.area.rect[0], 0)}…${fmt(motors.area.rect[2], 0)}, Y ${fmt(motors.area.rect[1], 0)}…${fmt(motors.area.rect[3], 0)} mm.` : ' The drawing area is set by hand and stays as it is.') : ''}`, ok: 'Apply' });
     if (!ok) return;
     const res = await api.cameraAnchors({ left: pts[0], right: pts[1], apply: true });
     if (res.config) store.set({ config: res.config });
@@ -122,27 +95,6 @@ export function mountSetup(root) {
     toast('Motor positions applied.', 'ok');
   }));
 
-  /* ---------- Gondola position ---------- */
-  const px = numField({ label: 'Gondola X', unit: 'mm', step: 1, value: 750 });
-  const py = numField({ label: 'Gondola Y', unit: 'mm', step: 1, value: 500 });
-  const posBtn = h('button', { class: 'btn', type: 'button' }, icon('target'), 'Set gondola position');
-  posBtn.addEventListener('click', () => run(posBtn, async () => {
-    const x = px.get(), y = py.get();
-    if (x == null || y == null) { toast('Enter the X and Y where the gondola hangs.', 'error'); return; }
-    await api.reference(x, y);
-    toast('Gondola position set.', 'ok');
-  }));
-  const findBtn = h('button', { class: 'btn', type: 'button', title: 'Uses the camera: finds where the two belts meet' }, icon('camera'), 'Find with the camera');
-  findBtn.addEventListener('click', () => run(findBtn, async () => {
-    await api.gondolaLocate(true);
-    const p = store.get('state')?.reference?.physical;
-    mark('position', 'ok', p ? `X ${fmt(p[0], 0)} · Y ${fmt(p[1], 0)} mm (camera)` : 'set');
-    toast('Gondola position set from the camera.', 'ok');
-  }));
-  const posBox = h('details', { class: 'more' }, h('summary', null, 'Gondola position'),
-    h('div', { class: 'stack more-body' }, h('p', { class: 'muted', style: { fontSize: '14px' } }, 'Tell the software where the gondola hangs right now, find it with the camera, or click that spot on the board.'),
-      findBtn, h('div', { class: 'grid2' }, px.el, py.el), posBtn));
-
   async function stepPosition() {
     const s = store.get('state');
     if (!s?.reference?.set) {
@@ -152,13 +104,13 @@ export function mountSetup(root) {
         const info = store.get('simInfo') ?? await api.simulator({ quiet: true }).catch(() => null);
         at = info?.physical ?? s?.reference?.boot_physical ?? [0, 0];
       } else {
-        try { await api.gondolaLocate(true, { quiet: true }); }          // the camera sees where the belts meet
+        try { await api.gondolaLocate(true, { quiet: true }); }   // the camera sees where the belts meet
         catch { if (tr?.pen && Date.now() / 1000 - tr.t < 3) at = tr.pen; }
         if (store.get('state')?.reference?.set) { const p = store.get('state').reference.physical; mark('position', 'ok', `X ${fmt(p[0], 0)} · Y ${fmt(p[1], 0)} mm (camera)`); return true; }
       }
-      if (!at) { mark('position', 'warn', 'Click where the gondola hangs on the board, or enter it below.'); posBox.open = true; return false; }
+      if (!at) { mark('position', 'warn', 'Click where the gondola hangs on the board, or set it in the Move tab.'); return false; }
       try { await api.reference(at[0], at[1]); }
-      catch (e) { mark('position', 'err', 'Rejected (see the message). Enter where the gondola really hangs below.'); posBox.open = true; return false; }
+      catch (e) { mark('position', 'err', `${e?.message || 'Rejected.'} Set where the gondola really hangs in the Move tab.`); return false; }
     }
     const p = store.get('state')?.reference?.physical;
     mark('position', 'ok', p ? `X ${fmt(p[0], 0)} · Y ${fmt(p[1], 0)} mm` : 'set');
@@ -167,7 +119,7 @@ export function mountSetup(root) {
 
   const fallback = h('div', { class: 'note warn', hidden: true },
     h('span', { class: 'grow' }, 'The board could not be found automatically. Make sure all four corners are in the picture and well lit, or mark the corners by hand.'),
-    h('button', { class: 'btn sm', type: 'button', onClick: () => window.dispatchEvent(new CustomEvent('wbot:open-more', { detail: 'kamera' })) }, 'Mark corners by hand'));
+    h('button', { class: 'btn sm', type: 'button', onClick: () => openMore('kamera') }, 'Mark corners by hand'));
   const showFallback = () => { fallback.hidden = false; };
 
   /* ---------- The one-click run ---------- */
@@ -194,7 +146,7 @@ export function mountSetup(root) {
     } catch { mark('camera', 'err', 'Detection failed.'); mark('board', 'idle'); mark('motors', 'idle'); return; }
     if (!cam?.source?.size) {
       mark('camera', 'err', r?.errors?.[0] || cam?.source?.error || 'No picture from any camera. Check the webcam or choose a stream.');
-      mark('board', 'idle'); mark('motors', 'idle'); camBox.open = true; return;
+      mark('board', 'idle'); mark('motors', 'idle'); openMore('kamera'); return;
     }
     const sk = cam.settings?.source;
     mark('camera', 'ok', `${sk?.kind === 'device' ? `Camera ${sk.index}` : sk?.kind === 'sim' ? 'Simulator camera' : 'Stream'} · ${cam.source.size[0]} × ${cam.source.size[1]}`);
@@ -203,8 +155,8 @@ export function mountSetup(root) {
     if (r.motors) {
       motors = r.motors; showMotors();
       view.edit(r.motors.image_points, { labels: ['Left motor', 'Right motor'], max: 2 });
-      mark('motors', 'warn', 'Found. Check the points, then apply.');
-    } else mark('motors', r.board ? 'err' : 'idle', r.board ? (r.errors?.[0] || 'The motors were not found.') : '');
+      mark('motors', 'warn', r.motors.found === false ? 'Not found automatically. Drag the points onto the pulleys, then apply.' : 'Found. Check the points, then apply.');
+    } else { mark('motors', r.board ? 'err' : 'idle', r.board ? (r.errors?.[0] || 'The motors were not found. Enter their positions in More > Settings.') : ''); }
     // 5 position
     await stepPosition();
     if (r.board && r.motors) notice('setup', 'Almost done: check the motor points in the picture and apply them.', 'info');
@@ -215,23 +167,21 @@ export function mountSetup(root) {
     const st = store.get('state'), c = caps(st, store.get('job')), cam = store.get('camera');
     gate(goBtn, c.alarm ? 'The machine is in alarm. Unlock it first.' : c.jobActive ? 'A drawing is running.' : '');
     goNote.textContent = '';
-    const s = cur();
-    kind.set(s.kind ?? 'none');
-    urlRow.hidden = s.kind !== 'url'; devs.hidden = s.kind !== 'device';
-    if (document.activeElement !== url) url.value = s.url ?? '';
-    camStatus.textContent = !cam?.source ? 'No camera active.' : cam.source.error ? cam.source.error : cam.source.size ? `${cam.source.size[0]} × ${cam.source.size[1]} px · ${fmt(cam.source.fps, 1)} fps` : 'Waiting for the first picture …';
-    if (devList.length) paintDevs();
     viewBox.hidden = !cam?.source;
     if (cam?.source && viewing('setup')) view.start(); else view.stop();
-    if (!cam?.source && !camBox._shown) { camBox._shown = true; camBox.open = true; }
     // keep the position row honest if the reference changes elsewhere
     if (rows.position.el.dataset.s === 'ok' && !st?.reference?.set) mark('position', 'idle', '');
   }
 
+  const link = (label, where, go) => h('button', { class: 'link-row', type: 'button', onClick: go },
+    h('span', null, label), h('span', { class: 'faint' }, where));
   root.append(
     sect(null, goBtn, goNote, list, fallback),
     sect(null, viewBox, result),
-    sect(null, camBox, posBox));
+    sect('By hand',
+      link('Camera source and alignment', 'More › Camera', () => openMore('kamera')),
+      link('Motor positions and drawing area', 'More › Settings', () => openMore('einst')),
+      link('Gondola position', 'Move', () => store.set({ tab: 'fahren' }))));
   store.on(['camera', 'state', 'job', 'tab'], paint, { immediate: true });
   showMotors();
 }

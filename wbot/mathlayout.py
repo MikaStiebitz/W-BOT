@@ -14,8 +14,8 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import mathglyphs as mg
-from .mathparse import (ACCENTS, AXIS, BIN, BOLD_FONT, CLOSERS, DIGIT_FONT, FUNCS, LETTER_FONT, LIMITS, MATRICES,
-                        MED, MIN_SCALE, REL, SCRIPT_FONT, SPACES, THICK, THIN, MathError, _Parser)
+from .mathparse import (AXIS, BIN, DIGIT_FONT, LETTER_FONT, LIMITS, MATRICES, MED, MIN_SCALE, REL, THICK, THIN,
+                        MathError, _Parser)
 from .textfont import glyph, symbol_glyph
 
 
@@ -30,10 +30,6 @@ class Box:
 
     def moved(self, dx: float, dy: float) -> list:
         return [p + (dx, dy) for p in self.strokes]
-
-
-def _arr(strokes, s: float = 1.0) -> list:
-    return [np.asarray(p, float) * s for p in strokes if len(p) >= 2]
 
 
 def _arr(strokes, s: float = 1.0) -> list:

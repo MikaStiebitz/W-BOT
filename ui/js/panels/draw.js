@@ -5,14 +5,14 @@ import { icon } from '../icons.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
 import { run, gate, notice, clearNotice, confirmDialog, choiceDialog } from '../ui.js';
-import { slider } from '../widgets.js';
+import { slider, toggle } from '../widgets.js';
 import { caps } from '../caps.js';
 import { isLiveJob } from '../live.js';
 import { drawingBounds } from '../drawing.js';
 import * as M from '../editor/model.js';
 import { mountLibrary } from '../editor/library.js';
 import { mountProps } from '../editor/props.js';
-import { TRACE_DEFAULT } from '../editor/props-misc.js';
+import { TRACE_DEFAULT, traceRequest } from '../editor/props-misc.js';
 import { setSymbolsOpener } from '../editor/bridge.js';
 
 const JOB_LABEL = { planning: 'Planning …', running: 'Drawing', paused: 'Paused', done: 'Done', cancelled: 'Cancelled', error: 'Error' };
@@ -112,7 +112,7 @@ export function mountDraw(root) {
     busyChip.hidden = false;
     const trace = { ...TRACE_DEFAULT, ...lsGet('wbot-trace', {}) };
     try {
-      const r = await api.importFile(file, { mode: trace.mode, detail: trace.detail, invert: trace.invert, use_pen_colors: trace.colors, shade: trace.shade, pen: store.get('selectedPen') ?? 0 });
+      const r = await api.importFile(file, traceRequest(trace, store.get('selectedPen')));
       const b = drawingBounds(r.drawing);
       const size = b ? Math.max(b[2] - b[0], b[3] - b[1]) * 0.7 : 300;
       const el = M.add('image', { drawing: r.drawing, info: r.info ?? null, warnings: r.warnings ?? [], name: file.name || 'image', trace, size });
@@ -124,7 +124,7 @@ export function mountDraw(root) {
   /* ---------- Run ---------- */
   const jobState = h('span', { class: 'chip' });
   const bar = h('i'), progress = h('div', { class: 'progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100' }, bar);
-  const jobInfo = h('div', { class: 'muted mono', style: { fontSize: '13px' } });
+  const jobInfo = h('div', { class: 'muted hint' });
   const jobMsg = h('div', { class: 'muted' });
   const drawBtn = h('button', { class: 'btn primary big', type: 'button' }, icon('pen'), 'Draw');
   const dryBtn = h('button', { class: 'btn sm', type: 'button', title: 'Moves everything with the pen up' }, icon('play'), 'Test run (pen up)');
@@ -134,7 +134,24 @@ export function mountDraw(root) {
   const startNote = note();
   const speedSl = slider({ min: 25, max: 150, step: 5, value: Math.round(speed * 100), label: 'Speed', onInput: (v) => { speed = v / 100; speedLbl.textContent = `${v} %`; lsSet('wbot-speed', speed); } });
   const speedLbl = h('span', { class: 'mono-val', style: { minWidth: '48px', textAlign: 'right' } }, `${Math.round(speed * 100)} %`);
-  const speedRow = h('details', { class: 'more' }, h('summary', null, 'Speed'), h('div', { class: 'row-s more-body' }, speedSl.input, speedLbl));
+  // Live correction: the camera re-checks the pen between parts of the drawing and moves the reference there.
+  let correct = lsGet('wbot-correct', true);
+  const corrT = toggle({ label: 'Live correction with the camera', checked: correct, onChange: (v) => { correct = v; lsSet('wbot-correct', v); paintCorr(); } });
+  const corrNote = h('p', { class: 'field-hint' });
+  function corrWhy() {
+    const cam = store.get('camera'), tr = store.get('camTrack');
+    if (!cam?.source) return 'No camera is running (More › Camera).';
+    if (!cam.calibrated) return 'The camera is not aligned to the board yet (Setup).';
+    if (!tr?.seen || Date.now() / 1000 - (tr.t ?? 0) > 3) return 'The camera does not see the gondola marker right now.';
+    return '';
+  }
+  function paintCorr() {
+    const why = corrWhy();
+    corrNote.textContent = !correct ? 'Off: the drawing runs in one piece without camera checks.'
+      : why ? `Not available: ${why}` : 'On: every ~50 cm of line the camera checks the pen and fixes drift.';
+  }
+  const speedRow = h('details', { class: 'more' }, h('summary', null, 'Speed and accuracy'),
+    h('div', { class: 'stack more-body' }, h('div', { class: 'row-s' }, speedSl.input, speedLbl), corrT.el, corrNote));
 
   /** With a calibrated camera: is something already written where this will be drawn? true = go on. */
   async function checkWriting() {
@@ -162,7 +179,8 @@ export function mountDraw(root) {
     }
     if (!dry && !(await checkWriting())) return;
     const first = M.elements().find((e) => e.type === 'text' && e.text)?.text?.split('\n')[0];
-    const job = await api.startJob({ ...M.planBody(), dry_run: dry, speed_scale: speed, name: first ? first.slice(0, 30) : 'Drawing' });
+    const job = await api.startJob({ ...M.planBody(), dry_run: dry, speed_scale: speed, correct: !dry && correct && !corrWhy(),
+      name: first ? first.slice(0, 30) : 'Drawing' });
     store.set({ job });
   }
   drawBtn.addEventListener('click', () => run(drawBtn, () => start(false)));
@@ -181,7 +199,9 @@ export function mountDraw(root) {
       const p = Math.max(0, Math.min(1, job.progress ?? 0));
       bar.style.transform = `scaleX(${p})`; progress.setAttribute('aria-valuenow', String(Math.round(p * 100)));
       jobInfo.textContent = `${fmt(p * 100, 0)} %  ·  ${fmtDur(job.elapsed_s)} elapsed${active ? `  ·  ~${fmtDur(job.eta_s)} left` : ''}`;
-      jobMsg.textContent = job.message ?? '';
+      const cr = job.correction;
+      jobMsg.textContent = [job.message ?? '', cr ? `Camera checked ${cr.checked}× and corrected ${cr.applied}×${cr.last_mm != null ? ` (last offset ${fmt(cr.last_mm, 1)} mm)` : ''}.` : '']
+        .filter(Boolean).join(' ');
       if (lastJobState && lastJobState !== job.state) {
         if (job.state === 'done' && !isLiveJob(job)) notice('job', 'Drawing finished.', 'ok');
         if (job.state === 'error') notice('job', `The job stopped: ${job.message || 'unknown error'}`, 'error');
@@ -207,6 +227,7 @@ export function mountDraw(root) {
   store.on(['elements', 'selection', 'preview'], paintList, { immediate: true });
   store.on('patterns', paintSamples, { immediate: true });
   store.on(['job', 'state', 'preview', 'elements'], paintJob, { immediate: true });
+  store.on(['camera', 'camTrack'], paintCorr, { immediate: true });
   store.on(['preview', 'elements'], paintPreview, { immediate: true });
 
   /* ---------- Window-wide drop and paste ---------- */

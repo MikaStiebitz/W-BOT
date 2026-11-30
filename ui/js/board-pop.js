@@ -47,7 +47,7 @@ export function mountTargetPopover(wrap, store) {
     if (!t) { lastKey = ''; refErr.hidden = true; return; }
     const s = store.get('state'), cfg = store.get('config'), c = caps(s, store.get('job'));
     xf.set(t.x); yf.set(t.y);
-    const r = cfg?.board ? [cfg.board.margin_mm, cfg.board.margin_mm, cfg.board.width_mm - cfg.board.margin_mm, cfg.board.height_mm - cfg.board.margin_mm] : s?.limits?.safe_rect;
+    const r = s?.limits?.safe_rect ?? (cfg?.board ? [cfg.board.margin_mm, cfg.board.margin_mm, cfg.board.width_mm - cfg.board.margin_mm, cfg.board.height_mm - cfg.board.margin_mm] : null);
     const inRange = r && t.x >= r[0] && t.x <= r[2] && t.y >= r[1] && t.y <= r[3];
     const p = s?.reference?.set ? s.position?.physical : null;
     info.textContent = p ? `Distance to gondola: ${fmt(Math.hypot(t.x - p[0], t.y - p[1]), 1)} mm.` : 'The gondola has no position reference yet.';

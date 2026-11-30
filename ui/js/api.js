@@ -1,7 +1,7 @@
 /* API layer of the UI: every HTTP call and the WebSocket go through here (contract: docs/ARCHITECTURE.md).
 
      GET  /api/state, /api/ports, /api/config, /api/patterns, /api/job, /api/simulator
-     POST /api/connect | /disconnect | /reference | /jog | /goto | /park | /pen | /revolver
+     POST /api/connect | /disconnect | /reference | /reference/write-to-board | /jog | /goto | /park | /pen | /revolver
      POST /api/hold | /resume | /cancel | /estop | /unlock | /reset | /gcode
      POST /api/preview {pattern|drawing, layout} -> {drawing, bounds, estimated_s, warnings, stats}
      POST /api/jobs {pattern|drawing, layout, dry_run, speed_scale}
@@ -72,6 +72,8 @@ export const api = {
   connect: (b) => post('/connect', b),
   disconnect: () => post('/disconnect'),
   reference: (x, y) => post('/reference', { x, y }),
+  /** Stores the gondola position in the board's config over USB and restarts the board (takes ~40 s). */
+  referenceToBoard: (x, y) => request('POST', '/reference/write-to-board', { x, y }).then(applyState),
   jog: (dx, dy, feed) => post('/jog', { dx, dy, ...(feed ? { feed } : {}) }),
   goto: (x, y, feed) => post('/goto', { x, y, pen: 'up', ...(feed ? { feed } : {}) }),
   park: () => post('/park'),
@@ -101,11 +103,15 @@ export const api = {
   },
   /** Like startJob, but without dialogs or notices: the caller decides what an error means (live draw). */
   startJobQuiet: (body) => post('/jobs', body, { quiet: true }),
+  unqueueJob: () => request('DELETE', '/camera/queue-job'),
   job: (o) => get('/job', o),
   importFile: (file, options = {}) => { const f = new FormData(); f.append('file', file); f.append('options', JSON.stringify(options)); return request('POST', '/import', undefined, { form: f }); },
-  svg: (file) => { const f = new FormData(); f.append('file', file); return request('POST', '/svg', undefined, { form: f }); },
   config: (o) => get('/config', o),
   putConfig: (patch) => request('PUT', '/config', patch),
+  fitArea: () => request('POST', '/drawing-area/fit'),
+  firmwareCheck: (o) => get('/firmware-check', o),
+  servoWindow: (o) => get('/servo/window', o),
+  servoPulse: (servo, us, o) => request('POST', '/servo/pulse', { servo, us }, o).then(applyState),
   firmwareConfig: () => get('/firmware-config'),
   simulator: (o) => get('/simulator', o),
   calTargets: (nx, ny, inset, o) => get(`/calibration/targets?n_x=${nx}&n_y=${ny}&inset_mm=${inset}`, o),
@@ -119,7 +125,7 @@ export const api = {
   cameraCalibrate: (body) => request('POST', '/camera/calibrate', body),
   cameraMarkers: () => request('POST', '/camera/calibrate/markers'),
   cameraUncalibrate: () => request('DELETE', '/camera/calibrate'),
-  gondolaLocate: (apply = false, o) => request('POST', '/camera/gondola/locate', { apply }, o).then(applyState),
+  gondolaLocate: (apply = false, o) => request('POST', '/camera/gondola/locate', { apply }, o).then((r) => (applyState(r?.state), r)),
   occupancy: (cell = 10, o) => get(`/camera/occupancy?cell=${cell}`, o),
   overlap: (drawing, o) => request('POST', '/camera/overlap', { drawing }, o),
   autoSetup: () => request('POST', '/camera/auto-setup'),

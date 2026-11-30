@@ -6,33 +6,33 @@
   --font-mono: "Cascadia Mono", "Cascadia Code", ui-monospace, "SF Mono", Consolas, "Liberation Mono", monospace;
 
   --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px;
-  --r-s: 4px; --r-m: 8px; --r-l: 14px;
+  --r-s: 4px; --r-m: 6px; --r-l: 10px;
   --tap: 44px;
   --fs-s: 12.5px; --fs-m: 15px; --fs-l: 17px;
 
-  /* The emergency stop looks the same in both themes (like on a real control cabinet) */
-  --estop: #d7261e; --estop-dark: #a31811; --estop-ring: #f2c200;
+  /* The emergency stop looks the same in both themes: red mushroom on a yellow plate, like on the machine */
+  --estop: #d42a20; --estop-dark: #9c1710; --estop-ring: #f0c419;
 
-  --bg: #dde3e8;
-  --surface: #f5f7f9;
+  --bg: #e4e7ea;
+  --surface: #ffffff;
   --surface-2: #ffffff;
-  --surface-3: #e7ecf0;
-  --line: #c9d2da;
-  --line-strong: #94a3b0;
-  --text: #141d25;
-  --text-2: #43515e;
-  --text-3: #5d6b78;
-  --accent: #0a7a74;
+  --surface-3: #f1f3f5;
+  --line: #dfe3e7;
+  --line-strong: #bcc3ca;
+  --text: #15191d;
+  --text-2: #49515a;
+  --text-3: #69727b;
+  --accent: #1f4fd1;
   --accent-ink: #ffffff;
-  --accent-soft: #d3ebe9;
-  --ok: #1b7f3b;
-  --ok-soft: #d5efdc;
-  --warn: #8f5200;
-  --warn-soft: #fbe8c4;
-  --danger: #c0271f;
-  --danger-soft: #fbdad7;
-  --focus: #0a58ca;
-  --shadow: 0 1px 2px rgb(20 29 37 / .12), 0 6px 18px rgb(20 29 37 / .10);
+  --accent-soft: #e5ecfb;
+  --ok: #17803d;
+  --ok-soft: #e0f2e6;
+  --warn: #8a5300;
+  --warn-soft: #fbefd6;
+  --danger: #c8232c;
+  --danger-soft: #fbe3e4;
+  --focus: #1f4fd1;
+  --shadow: 0 1px 2px rgb(16 20 24 / .08), 0 6px 16px rgb(16 20 24 / .08);
 
   --board-outer: #cdd6dd;
   --board-surface: #fbfcfc;
@@ -50,26 +50,26 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0c1115;
-    --surface: #151c22;
-    --surface-2: #1c252c;
-    --surface-3: #27323b;
-    --line: #2a353f;
-    --line-strong: #4d5b67;
-    --text: #e6ecf0;
-    --text-2: #aab6c0;
-    --text-3: #8795a0;
-    --accent: #3cc4b8;
-    --accent-ink: #04201d;
-    --accent-soft: #14393a;
-    --ok: #4cc777;
-    --ok-soft: #153523;
-    --warn: #f0b445;
-    --warn-soft: #3b2c0e;
-    --danger: #ff6b60;
-    --danger-soft: #431a17;
-    --focus: #7db4ff;
-    --shadow: 0 1px 2px rgb(0 0 0 / .4), 0 8px 22px rgb(0 0 0 / .4);
+    --bg: #111417;
+    --surface: #191d21;
+    --surface-2: #1f2428;
+    --surface-3: #262b31;
+    --line: #2b3137;
+    --line-strong: #434b53;
+    --text: #e6e9ec;
+    --text-2: #a8b0b8;
+    --text-3: #838c95;
+    --accent: #7ea4ff;
+    --accent-ink: #0a1433;
+    --accent-soft: #1c2847;
+    --ok: #52c47c;
+    --ok-soft: #16301f;
+    --warn: #eeb24a;
+    --warn-soft: #362a10;
+    --danger: #ff6d66;
+    --danger-soft: #3d1a19;
+    --focus: #7ea4ff;
+    --shadow: 0 1px 2px rgb(0 0 0 / .4), 0 8px 22px rgb(0 0 0 / .35);
     --board-outer: #090c0f;
     --board-surface: #e6eaed;
     --board-edge: #6f7d89;
@@ -86,26 +86,26 @@
 }
 
 :root[data-theme="dark"] {
-  --bg: #0c1115;
-  --surface: #151c22;
-  --surface-2: #1c252c;
-  --surface-3: #27323b;
-  --line: #2a353f;
-  --line-strong: #4d5b67;
-  --text: #e6ecf0;
-  --text-2: #aab6c0;
-  --text-3: #8795a0;
-  --accent: #3cc4b8;
-  --accent-ink: #04201d;
-  --accent-soft: #14393a;
-  --ok: #4cc777;
-  --ok-soft: #153523;
-  --warn: #f0b445;
-  --warn-soft: #3b2c0e;
-  --danger: #ff6b60;
-  --danger-soft: #431a17;
-  --focus: #7db4ff;
-  --shadow: 0 1px 2px rgb(0 0 0 / .4), 0 8px 22px rgb(0 0 0 / .4);
+  --bg: #111417;
+  --surface: #191d21;
+  --surface-2: #1f2428;
+  --surface-3: #262b31;
+  --line: #2b3137;
+  --line-strong: #434b53;
+  --text: #e6e9ec;
+  --text-2: #a8b0b8;
+  --text-3: #838c95;
+  --accent: #7ea4ff;
+  --accent-ink: #0a1433;
+  --accent-soft: #1c2847;
+  --ok: #52c47c;
+  --ok-soft: #16301f;
+  --warn: #eeb24a;
+  --warn-soft: #362a10;
+  --danger: #ff6d66;
+  --danger-soft: #3d1a19;
+  --focus: #7ea4ff;
+  --shadow: 0 1px 2px rgb(0 0 0 / .4), 0 8px 22px rgb(0 0 0 / .35);
   --board-outer: #090c0f;
   --board-surface: #e6eaed;
   --board-edge: #6f7d89;

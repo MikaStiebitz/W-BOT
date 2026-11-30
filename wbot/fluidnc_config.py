@@ -194,7 +194,8 @@ mpos_mm {amin:g} -> axis 0 = servo centre = position at power-up (D-030, D-031).
 
 _SERVO_REV = """
 Servo A = revolver (MG90S, {pin}), axis A. Axis {amin:g}..{amax:g} over {lo}..{hi} us
-(1000..2000 us = 180 degrees). Mechanically -60/0/+60 degrees = axis value 30/90/150.
+(1000..2000 us = 180 degrees). Mechanically -60/0/+60 degrees = axis value -60/0/60.
+Axis 0 = middle slot = position at power-up. Zero trim: servos.revolver.trim_deg in wbot.yaml.
 """
 
 _NO_REVOLVER = """

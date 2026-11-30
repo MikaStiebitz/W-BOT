@@ -132,7 +132,6 @@ def _cup() -> list[Pts]:
 
 
 def _gear() -> list[Pts]:
-    out = []
     n = 8
     pts = []
     for i in range(n):

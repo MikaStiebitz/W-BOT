@@ -61,7 +61,7 @@ def test_boot_state_firmware_position_and_servos():
     assert emu.physical_position() == (750.0, 500.0)
     ang = emu.servo_angles()
     assert ang["pen"] == pytest.approx(0.0, abs=1e-6)                       # Z axis 0 = centre = 0 deg
-    assert ang["revolver"] == pytest.approx(REV.min_deg, abs=1e-6)         # A axis 0 = fw_min_us = min_deg
+    assert ang["revolver"] == pytest.approx(0.0, abs=0.2)                   # A axis 0 = centre = middle slot (D-032)
     assert not emu.plant.pen_down(ang["pen"])                               # centre is equidistant from up/down: counted as lifted
 
 
@@ -195,9 +195,9 @@ def test_servo_clamp_pulse_window():
     h.cmd("G1 A500 F60000")
     h.run()
     assert h.emu.servo_angles()["revolver"] == pytest.approx(REV.max_deg, abs=1e-6)
-    h.cmd("G1 A90 F60000")                                        # 90 = axis value of 0 deg
+    h.cmd("G1 A0 F60000")                                         # 0 = axis value of 0 deg
     h.run()
-    assert h.emu.servo_angles()["revolver"] == pytest.approx(REV.angle_for_axis(90.0), abs=1e-3)
+    assert h.emu.servo_angles()["revolver"] == pytest.approx(REV.angle_for_axis(0.0), abs=1e-3)
 
 
 def test_dwell_timing_and_state():

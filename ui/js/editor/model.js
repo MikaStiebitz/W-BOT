@@ -2,6 +2,7 @@
 // selection, undo, and the preview request that renders them exactly as they will be plotted.
 import { store } from '../store.js';
 import { api } from '../api.js';
+import { notice, clearNotice } from '../ui.js';
 import { debounce, lsGet, lsSet } from '../util.js';
 import { kvGet, kvSet, kvDel } from '../persist.js';
 
@@ -137,8 +138,16 @@ async function run() {
     const r = await api.compose(planBody(), { quiet: true });
     if (my !== token) return;
     store.set({ preview: { ...r, stats: null, estimated_s: null, warnings: [], pending: true }, previewSeq: my });
+    clearNotice('compose');
     planLater();
-  } catch { if (my === token) store.set({ preview: null }); }
+  } catch (e) {
+    if (my !== token) return;
+    store.set({ preview: null });
+    // never fail silently: elements that are listed but not drawn look like a broken editor
+    const old = e?.status === 404 || e?.status === 405;
+    notice('compose', old ? 'The server is older than this page and cannot draw the elements. Restart it (`python -m wbot serve`) and reload.'
+      : `The elements could not be drawn: ${e?.message ?? 'unknown error'}`, 'error', { ms: 0 });
+  }
 }
 async function plan() {
   if (planning) { planAgain = true; return; }

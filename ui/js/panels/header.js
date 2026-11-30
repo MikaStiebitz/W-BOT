@@ -144,7 +144,7 @@ export function mountHeader(root) {
     const p = connected && s.reference?.set ? s.position?.physical : null;
     pos.hidden = !connected;
     pos.className = 'chip pos-chip ' + (p ? '' : 'warn');
-    pos.textContent = p ? `X ${fmt(p[0], 0)} · Y ${fmt(p[1], 0)}` : 'Position unknown';
+    pos.textContent = p ? `X ${fmt(p[0], 0)}  Y ${fmt(p[1], 0)} mm` : 'Position unknown';
     pos.title = p ? 'Gondola position on the board (mm)' : 'Set the gondola position in Setup or Move';
 
     const ws = store.get('ws');

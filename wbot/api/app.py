@@ -81,6 +81,7 @@ class PlanBody(_Body):
     speed_scale: float = 1.0
     name: str | None = None
     live: bool = False            # live drawing: keep the stroke order and do not park after the job
+    correct: bool = False         # live correction: draw in parts, the camera re-checks the pen between them
 
 
 class Hub:
@@ -177,6 +178,10 @@ def create_app(machine: Machine | None = None, *, serve_ui: bool = True) -> Fast
     async def reference(b: XYBody):
         return await run(m.set_reference, b.x, b.y)
 
+    @app.post("/api/reference/write-to-board")
+    async def reference_write_to_board(b: XYBody):
+        return await run(m.rebase_firmware, b.x, b.y)
+
     # --- motion ------------------------------------------------------------------
     @app.post("/api/jog")
     async def jog(b: JogBody):
@@ -201,6 +206,18 @@ def create_app(machine: Machine | None = None, *, serve_ui: bool = True) -> Fast
     @app.post("/api/servo")
     async def servo(b: ServoBody):
         return await run(m.set_servo_raw, b.servo, b.angle)
+
+    @app.get("/api/servo/window")
+    async def servo_window():
+        return {k: await run(m.servo_board_window, k) for k in ("pen", "revolver")}
+
+    @app.post("/api/servo/pulse")
+    async def servo_pulse(b: dict[str, Any]):
+        try:
+            us = float(b.get("us"))
+        except (TypeError, ValueError):
+            raise MachineError("us must be a number.", "bad_request", 400) from None
+        return await run(m.set_servo_pulse, str(b.get("servo")), us)
 
     for name in ("hold", "resume", "cancel", "estop", "unlock", "reset"):
         def _make(n: str):
@@ -244,11 +261,6 @@ def create_app(machine: Machine | None = None, *, serve_ui: bool = True) -> Fast
     async def job():
         return m.job_info()
 
-    @app.post("/api/svg")
-    async def svg(file: UploadFile = File(...)):
-        data = await file.read()
-        return await run(m.import_svg, data, file.filename or "svg")
-
     @app.post("/api/import")
     async def import_file(file: UploadFile = File(...), options: str = Form("{}")):
         """SVG, PNG, JPEG, ... -> drawing. ``options`` is a JSON string (see jobs.import_image)."""
@@ -273,6 +285,10 @@ def create_app(machine: Machine | None = None, *, serve_ui: bool = True) -> Fast
     @app.get("/api/firmware-config", response_class=PlainTextResponse)
     async def firmware_config():
         return m.firmware_config_text()
+
+    @app.get("/api/firmware-check")
+    async def firmware_check():
+        return await run(m.firmware_check)
 
     @app.get("/api/calibration/targets")
     async def calib_targets(n_x: int = 5, n_y: int = 4, inset_mm: float = 20.0):

@@ -21,10 +21,14 @@ class ToolsMixin:
         strip = g.rectify(img, rect, s, border=(255, 255, 255), z=z)
         pts = detect.find_motors(strip, s)
         if len(pts) < 2:
-            raise MachineError("The motors were not found reliably. Please drag the two points onto the "
-                               "pulley centres by hand.", "not_found", 422)
+            # Not a dead end: offer the configured motor positions as draggable starting points instead.
+            geo = self.m.cfg.geometry
+            brd = [list(geo.anchor_left), list(geo.anchor_right)]
+            return {"image_points": g.to_image(np.asarray(brd), z).tolist(), "board_points": brd, "found": False,
+                    "hint": "The motors were not found automatically. The points sit where the configuration expects "
+                            "the motors: drag them onto the pulley centres, or type the positions in by hand."}
         brd = [[rect[0] + (x + 0.5) / s, rect[3] - (y + 0.5) / s] for x, y in pts]
-        return {"image_points": g.to_image(np.asarray(brd), z).tolist(), "board_points": brd}
+        return {"image_points": g.to_image(np.asarray(brd), z).tolist(), "board_points": brd, "found": True}
 
     def measure_anchors(self, left_px, right_px, z: float | None = None) -> dict:
         """Anchor (pulley centre) positions in board mm from their pixel positions, compared with the config."""
@@ -51,13 +55,14 @@ class ToolsMixin:
         out["patch"] = {"geometry": {"anchor_left": out["anchor_left"], "anchor_right": out["anchor_right"]},
                         "firmware": {"anchor_left": [float(v) for v in cfg.fw_anchor_left],
                                      "anchor_right": [float(v) for v in cfg.fw_anchor_right]}}
-        # the allowed drawing area that fits these anchors (applied together with them)
+        # The allowed drawing area that fits these anchors. With ``board.area_auto`` Machine.update_config applies
+        # it together with the anchors; a hand-set area is left alone.
         from ..config import deep_update
         from ..drawarea import suggest_area
+        out["area_follows"] = bool(cfg.board.area_auto)
         try:
             area = suggest_area(deep_update(cfg, {"geometry": out["patch"]["geometry"]}))
             out["area"] = area
-            out["patch"]["board"] = area["margins"]
         except (ValueError, Exception) as exc:  # noqa: BLE001 - invalid geometry or nothing usable
             out["area"] = None
             out["warnings"].append(f"No usable drawing area found for these motor positions ({exc}).")
@@ -124,7 +129,9 @@ class ToolsMixin:
         try:
             mot = self.suggest_motors()
             meas = self.measure_anchors(mot["image_points"][0], mot["image_points"][1])
-            out["motors"] = {**meas, "image_points": mot["image_points"]}
+            out["motors"] = {**meas, "image_points": mot["image_points"], "found": mot.get("found", True)}
+            if mot.get("hint"):
+                out["motors"]["warnings"] = [mot["hint"], *out["motors"]["warnings"]]
         except MachineError as exc:
             out["errors"].append(exc.message)
         return out
@@ -133,9 +140,15 @@ class ToolsMixin:
     def locate_gondola(self, apply: bool = False) -> dict:
         """Where the pen is, from the two belts in the picture (``gondola_find``). ``apply`` sets it as the
         machine's reference (the same as "gondola is here" in the UI)."""
-        from .gondola_find import locate
+        from .gondola_find import CAP_Z, locate
         g = self.geometry()
-        res = locate(self.m.cfg, g, self.averaged(3))
+        m = self.m
+        slot = m.revolver_slot() if m.client is not None else None
+        colors = m.cfg.colors
+        pen_hex = colors[slot - 1].hex if slot and 0 < slot <= len(colors) else None
+        prior = m.phys_xy() if m.mapping is not None else None
+        cap_z = float(self.settings.get("gondola", {}).get("cap_height_mm", CAP_Z))
+        res = locate(m.cfg, g, self.averaged(3), pen_hex=pen_hex, prior=prior, cap_z=cap_z)
         if apply:
             if not res["ok"]:
                 raise MachineError(res.get("error") or "Gondola not found.", "not_found", 422)

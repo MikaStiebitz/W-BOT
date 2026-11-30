@@ -1,7 +1,7 @@
 // Tab "Simulator" (sim transport only): actual vs. intended deviation, and deliberate error injection.
 import { h, fmt, lsSet } from '../util.js';
 import { icon } from '../icons.js';
-import { store } from '../store.js';
+import { store, viewing } from '../store.js';
 import { api } from '../api.js';
 import { run, toast } from '../ui.js';
 import { numField } from '../widgets.js';
@@ -132,8 +132,8 @@ export function mountSimulator(root) {
     if (s?.connection?.status !== 'connected' || s.connection.transport !== 'sim') return;
     try { store.set({ simInfo: await api.simulator({ quiet: true }) }); } catch { /* silent */ }
   }
-  store.on(['tab', 'state'], () => {
-    const want = store.get('tab') === 'sim' && store.get('state')?.connection?.transport === 'sim';
+  store.on(['tab', 'moreOpen', 'state'], () => {
+    const want = viewing('sim') && store.get('state')?.connection?.transport === 'sim';
     if (want && !timer) { poll(); timer = setInterval(poll, 1000); }
     if (!want && timer) { clearInterval(timer); timer = null; }
   }, { immediate: true });

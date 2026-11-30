@@ -26,3 +26,28 @@ def test_probe_needs_exactly_one_target(capsys):
     assert main(["probe"]) == 2
     assert main(["probe", "--port", "COM9", "--board-host", "x.local"]) == 2
     assert "exactly one of" in capsys.readouterr().err
+
+
+def test_parse_board_wifi_and_save_last_ip(tmp_path):
+    from wbot.wifi_setup import parse_board_wifi, save_last_ip
+    ap = parse_board_wifi("[MSG:Mode=AP:SSID=FluidNC:IP=192.168.0.1:MAC=F4-2D]")
+    assert ap and not ap.on_network
+    sta = parse_board_wifi("[MSG:Mode=STA:SSID=Heim:IP=192.168.178.50:MAC=F4]")
+    assert sta and sta.on_network and sta.ip == "192.168.178.50"
+    cfg = tmp_path / "w.yaml"
+    cfg.write_text("connection:\n  wifi:\n    host: fluidnc.local  # keep\n    port: null\n  other: 1\n", encoding="utf-8")
+    assert save_last_ip(cfg, "192.168.178.50") and save_last_ip(cfg, "192.168.178.51")
+    t = cfg.read_text(encoding="utf-8")
+    assert "last_ip: 192.168.178.51" in t and t.count("last_ip") == 1 and "# keep" in t and "other: 1" in t
+
+
+def test_enc_escapes_realtime_characters():
+    from wbot.wifi_setup import _enc
+    assert _enc("FRITZ!Box 6660 Cable DU") == "FRITZ%21Box 6660 Cable DU"
+    assert _enc("a?b~c%d") == "a%3Fb%7Ec%25d"
+
+
+def test_parse_board_wifi_with_status_field():
+    from wbot.wifi_setup import parse_board_wifi
+    i = parse_board_wifi("[MSG:Mode=STA:SSID=FRITZ!Box 6660 Cable DU:Status=Connected:IP=192.168.178.61:MAC=F4]")
+    assert i and i.on_network and i.ip == "192.168.178.61" and i.ssid.startswith("FRITZ!Box")

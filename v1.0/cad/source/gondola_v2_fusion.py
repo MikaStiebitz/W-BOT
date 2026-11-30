@@ -59,8 +59,8 @@ FITS = {
 }
 F = dict(FITS['08'])
 # Teile (Namensanfang), die mit der 0,4-mm-Duese gedruckt werden
-NOZZLE_04 = ('03_', '07_', '11_', '12_', '13_', '14_', '18_', '21_', '24_')
-MIXED_04 = ('03_Hornanker', '07_Stiftschlitten', '11_Hubschlitten', '12_Kopfstueck', '13_Pleuel', '14_Kurbel', '24_Riemenklemme')
+NOZZLE_04 = ('03_', '03a_', '03b_', '07_', '11_', '12_', '13_', '14_', '18_', '21_', '24_')
+MIXED_04 = ('03a_Anker_Basis', '03b_Klemmbacke', '07_Stiftschlitten', '11_Hubschlitten', '12_Kopfstueck', '13_Pleuel', '14_Kurbel', '24_Riemenklemme')
 
 
 def set_fits(nozzle):
@@ -423,6 +423,111 @@ def part_hornanker(wh=5.8, wt=4.2):
     return ha
 
 
+# ----------------------------------------------------------------------------
+# Verstellbarer Hornanker (2026-11-22, D-050/D-051): Basis (fest auf dem Lagerbock) + zwei Klemmbacken.
+# Die Backen sind zwei gleiche Halbscheiben und arbeiten als Kipphebel: aussen sitzt jede mit einer
+# Kippnase in der Ringnut der Basis, eine M3x8 zwischen Nase und Horn zieht sie nach unten, dabei
+# schwenkt die Klemmflanke oben nach innen gegen den Hornarm. Dieselben zwei Schrauben klemmen also
+# das Horn spielfrei (egal wie breit es wirklich ist) UND halten den Winkel, denn die Ringnut laeuft
+# rundum. Beide Schrauben sind von VORN durch die Loecher im oberen Trommeldeckel erreichbar.
+# Nullstellung: Schrauben loesen, Stift unten (Stift im Spalt des Parkrings), Servo auf Mitte, anziehen.
+# ----------------------------------------------------------------------------
+Z_BS = 60.1          # Oberseite Basis
+R_B = 18.7           # Aussenradius Basis (Stiftschlitten kommen bis r 19,45 heran)
+R_CL = 12.0          # Radius der Klemmschrauben (Mitte Langloch)
+ARC_DEG = 20.0       # halber Stellweg der Langloecher (Zahnteilung des Servos braucht +-9 deg)
+R_P = 16.0           # Radius der Ringnut = Kippkante der Backen
+GROOVE_D = 1.6       # Tiefe der 90-Grad-Ringnut, Nutgrund bei 58,5
+NOSE_DEG = 39.0      # halber Winkel der Kippnase (78 Grad in 90-Grad-Nut: +-6 Grad Kippweg)
+NOSE_A = (11.0, 25.0)  # Winkelbereich der zwei Kippnasen je Backe (und spiegelbildlich)
+Z_JT = 69.5          # Oberseite Backe (Boden des Servokastens bei 72,3). 3,5 mm hoeher als die erste Fassung:
+                     # das echte Horn sitzt hoeher als im CAD (Rueckmeldung nach dem ersten Einbau)
+JAW_CONE = (4.6, 62.9)  # Trichter 45 Grad ab (r, z): haelt die Backe unter dem Getriebedom (r 5,9 ab z 67,4 und
+                     # Nebendom bis r ~8,7) frei und druckt kopfueber ohne Stuetzen
+R_J = 17.6           # Aussenradius Backe
+Z_SEAT = 62.9        # Kopfauflage der M3x8 (Schraubenspitze 54,9; Mutter 54,6..57,0; Trommel unten bei 54,0)
+NUT_Z1 = 57.0        # Decke der Muttertaschen (von unten offen)
+JAW_GAP = 1.2        # halber Spalt zwischen den Backen ausserhalb des Horns
+JAW_HORN = (5.5, 4.0)  # Nennbreite des Horns (bei r 3,5 / r 16); die Backen gleichen +-0,5 mm je Seite aus
+ACCESS_HOLES = True  # Zugangsloecher im oberen Trommeldeckel (fuer den verstellbaren Anker)
+ACCESS_V = R_CL      # Lage der Zugangsloecher quer zum Servo (Trommel-lokal y)
+ACCESS_R = 3.5       # Radius der Zugangsloecher; schneidet 1,2 mm in die Kastenwand (bleibt 2,0)
+
+
+def _v_ring(z0, z1, half_deg, flat=0.15):
+    """Ring mit V-Querschnitt, Spitze unten bei (R_P, z0)."""
+    w = (z1 - z0) * math.tan(math.radians(half_deg))
+    a = cyl(0, AY, z0, z1, R_P + flat, R_P + flat + w)
+    C(a, cyl(0, AY, z0 - 0.01, z1 + 0.01, R_P - flat, R_P - flat - w))
+    return a
+
+
+def part_anker_basis():
+    """Basis: sitzt fest auf der Zunge des Lagerbocks. Oben eine Ringnut als Kipplager der Backen,
+    unten zwei Muttertaschen. Wird kopfueber gedruckt (Oberseite auf dem Bett), ohne Stuetzen."""
+    ha = cyl(0, AY, Z_BRG1, 54.3, 5.75)
+    U(ha, cyl(0, AY, 54.3, Z_BS, R_B))
+    C(ha, _v_ring(Z_BS - GROOVE_D, Z_BS + 1.0, 45.0))
+    C(ha, box(-2.9, 2.9, AY - 4.15, AY + 4.15, Z_BRG1 - 1, Z_TNG + 0.2))   # Zungentasche (wie bisher)
+    C(ha, cyl(0, AY, Z_TNG, 58.0, F['m3'] / 2))
+    C(ha, cyl(0, AY, 57.5, Z_BS + 1, 3.25))                                # Kopf der M3x20
+    for sx in (-1, 1):
+        C(ha, cyl(sx * R_CL, AY, 53.0, Z_BS + 1, F['m3'] / 2))
+        C(ha, hexz(sx * R_CL, AY, 53.0, NUT_Z1, F['m3_af']))
+    bom('M3x20', 1); bom('M3 Mutter', 1)   # Spannschraube auf dem Lagerbock (wie bisher)
+    bom('M3x8', 2); bom('M3 Mutter', 2)    # Klemmschrauben der Backen
+    return ha
+
+
+def part_klemmbacke():
+    """Eine der zwei gleichen Klemmbacken (hier die bei +x). Kopfueber drucken (Oberseite auf dem Bett)."""
+    zn = Z_BS - GROOVE_D                                   # Nasenspitze = Nutgrund
+    j = cyl(0, AY, 59.0, Z_JT, R_J)
+    # Unterseite: 0,3 mm ueber der Basis an der Kippkante, zur Mitte hin 6,5 Grad ansteigend (Platz zum Kippen)
+    C(j, xf(box(-30, R_P + 3, AY - 30, AY + 30, 50.0, Z_BS + 0.3), m_rot(6.5, (0, 1, 0), (R_P, AY, Z_BS + 0.3))))
+    C(j, box(R_P, 30, AY - 30, AY + 30, 50.0, Z_BS + 0.3))
+    # zwei Kippnasen bei +-18 Grad: die Backe steht auf zwei Punkten und kippt um die Linie dazwischen
+    for (a1, a2) in ((NOSE_A[0], NOSE_A[1]), (-NOSE_A[1], -NOSE_A[0])):
+        nose = _v_ring(zn, 62.5, NOSE_DEG)
+        I(nose, wedge(0, AY, a1, a2, 30.0, zn - 1, 63.0))
+        I(nose, cyl(0, AY, zn - 1, 63.0, R_J))
+        U(j, nose)
+    I(j, box(JAW_GAP, 30, AY - 30, AY + 30, 50.0, Z_JT + 1))
+    C(j, cyl(0, AY, 50.0, Z_JT + 1, 4.6))                  # Nabe des Horns, Zugang zur M3x20
+    wh, wt = JAW_HORN
+    for rot in (0, 180):
+        # Klemmflanke ueber die ganze Hoehe (Hornarm im CAD 63,3..64,9, echt bis etwa 5 mm hoeher; kein Boden
+        # unter dem Horn, damit die Backe frei kippen kann) und ganz oben eine 0,8 mm breitere Einfuehrstufe
+        for (a, b, z0) in ((wh, wt, 50.0), (wh + 1.6, wt + 1.6, Z_JT - 0.4)):
+            C(j, xf(taper_slot(a, b, z0, Z_JT + 1, 13.5), m_rot(rot), m_tr(0, AY, 0)))
+        C(j, xf(box(-3.0, 3.0, 13.5, 20.0, 50.0, Z_JT + 1), m_rot(rot), m_tr(0, AY, 0)))   # Armspitze frei
+    # Trichter um die Achse: Flankenhoehe = 58,3 + r, also volle Hoehe erst ab r 11,2 (dort klemmt ein hohes Horn)
+    cr, cz = JAW_CONE
+    C(j, cyl(0, AY, cz, Z_JT + 1, cr, cr + (Z_JT + 1 - cz)))
+    n = int(ARC_DEG / 2.5)
+    for k in range(-n, n + 1):
+        a = math.radians(k * 2.5)
+        x, y = R_CL * math.cos(a), AY + R_CL * math.sin(a)
+        C(j, cyl(x, y, 50.0, Z_JT + 1, F['m3'] / 2 + 0.3))        # Langloch
+        C(j, cyl(x, y, Z_SEAT, Z_JT + 1, 3.7))                    # Bahn fuer Schraubenkopf (auch mit Scheibe 7 mm)
+    return j
+
+
+def ref_schrauben_anker():
+    """Klemmschrauben M3x8 mit Mutter (2x) und die Spannschraube M3x20 mit Mutter, nur zur Ansicht."""
+    out = []
+    for sx in (-1, 1):
+        sc = cyl(sx * R_CL, AY, Z_SEAT, Z_SEAT + 3.0, 2.75)
+        U(sc, cyl(sx * R_CL, AY, Z_SEAT - 8.0, Z_SEAT, 1.5))
+        U(sc, hexz(sx * R_CL, AY, NUT_Z1 - 2.4, NUT_Z1, 5.5))
+        out.append(sc)
+    sc = cyl(0, AY, 57.5, 60.5, 2.75)
+    U(sc, cyl(0, AY, 37.5, 57.5, 1.5))
+    U(sc, hexz(0, AY, 37.6, 40.0, 5.0))   # etwas kleiner gezeichnet, liegt im Schlitz des Lagerbocks
+    out.append(sc)
+    return out
+
+
 def part_parkring():
     pr = cyl(0, AY, Z_SHELF - RING_T, Z_SHELF, RING_RO)
     for a in POST_A:
@@ -752,6 +857,10 @@ def part_trommel_oben():
         d = lp(1.0, th)
         cx, cy = x + d[0] * 2.0, y + d[1] * 2.0
         C(to, obox(cx, cy, Z_D1T + 2.6 + F['m3_sh'] / 2, 10.0, F['m3_slot'], F['m3_sh'], th))
+    if ACCESS_HOLES:
+        for sv in (-1, 1):
+            # durch den Deckel und als Kerbe an der Kastenwand entlang (Schluessel 2,5 mm)
+            C(to, cyl(0, sv * ACCESS_V, Z_LEDGE_B - 1, Z_D2T + 1, ACCESS_R))
     bom('M2x8', 2); bom('M2 Mutter', 2)    # Servo A
     return to
 
@@ -864,7 +973,10 @@ def build():
     parts = {}
     parts['01_Grundplatte'] = dict(fix=[part_grundplatte()])
     parts['02_Lagerbock'] = dict(fix=[part_lagerbock()])
-    parts['03_Hornanker'] = dict(fix=[part_hornanker()])
+    # D-050/D-051: verstellbarer Anker (Spannschale + zwei Klemmbacken) ersetzt den festen 03_Hornanker
+    parts['03a_Anker_Basis'] = dict(fix=[part_anker_basis()])
+    kb = part_klemmbacke()
+    parts['03b_Klemmbacke'] = dict(fix=[cp(kb), xf(xf(cp(kb), m_tr(0, -AY, 0), m_rot(180)), m_tr(0, AY, 0))], proto=kb)
     parts['08_Parkring'] = dict(fix=[part_parkring()])
     st = part_stuetze()
     parts['09_Stuetze'] = dict(fix=place_stuetzen(st), proto=st)
@@ -936,6 +1048,8 @@ def pose(parts, slot=0.0, pen_down=None, crank_deg=0.0, refs=True):
     if refs:
         out.append(('REF_Servo_A', 'drum', drum_to_world(ref_servo_a(), slot)))
         out.append(('REF_Horn_A', 'fix', ref_horn_a()))
+        for b in ref_schrauben_anker():
+            out.append(('REF_Schrauben_Anker', 'fix', b))
         out.append(('REF_Servo_B', 'fix', ref_servo_b()))
         out.append(('REF_Horn_B', 'lift', xf(ref_horn_b(), crank_rot(crank_deg))))
         out.append(('REF_608ZZ', 'brg', ref_bearing()))
@@ -1019,15 +1133,48 @@ def commit(parts, slot=0.0, pen_down=1, crank_deg=B_SWING):
     return len(groups)
 
 
+ANKER_OLD = ('03_Hornanker', '03b_Anker_Scheibe')
+ANKER_NEW = ('03a_Anker_Basis', '03b_Klemmbacke', '06_Trommel_oben', 'REF_Schrauben_Anker')
+
+
+def commit_anker(slot=0.0):
+    """Gezielter Umbau in der bestehenden Baugruppe 50_Gondel_V2: ersetzt nur den Hornanker (durch Basis +
+    Klemmbacken) und den oberen Trommeldeckel (mit Zugangsloechern). Alle anderen Komponenten und ihre
+    Lage (z. B. der verschobene Riemenarm) bleiben unberuehrt; commit() wuerde sie neu aufbauen."""
+    des = adsk.fusion.Design.cast(app.activeProduct)
+    top = None
+    for o in des.rootComponent.occurrences:
+        if o.component.name == TOP:
+            top = o
+    if top is None:
+        raise RuntimeError(TOP + ' nicht gefunden')
+    parts = build_mixed()
+    removed = []
+    for o in list(top.component.occurrences):
+        if o.component.name in ANKER_OLD + ANKER_NEW:
+            removed.append(o.component.name)
+            o.deleteMe()
+    made = []
+    for name in ANKER_NEW:
+        if name == 'REF_Schrauben_Anker':
+            bodies = ref_schrauben_anker()
+        else:
+            d = parts[name]
+            bodies = [cp(b) for b in d.get('fix', [])] + [drum_to_world(cp(b), slot) for b in d.get('drum', [])]
+        occ = _new_comp(top.component, name)
+        _add_bodies(occ.component, [('%s_%d' % (name, i + 1) if len(bodies) > 1 else name, b) for i, b in enumerate(bodies)])
+        made.append(name)
+    return removed, made
+
+
 # Drucklage: Liste von Matrizen, danach wird auf z=0 abgesetzt
 def print_bodies(parts):
     flip = m_rot(180, (1, 0, 0))
     out = []
     out.append(('01_Grundplatte', parts['01_Grundplatte']['fix'][0], [], 1))
     out.append(('02_Lagerbock', parts['02_Lagerbock']['fix'][0], [], 1))
-    out.append(('03_Hornanker_B_mittel', parts['03_Hornanker']['fix'][0], [], 1))
-    out.append(('03_Hornanker_A_eng', part_hornanker(5.5, 3.9), [], 1))
-    out.append(('03_Hornanker_C_weit', part_hornanker(6.1, 4.5), [], 1))
+    out.append(('03a_Anker_Basis', parts['03a_Anker_Basis']['fix'][0], [flip], 1))
+    out.append(('03b_Klemmbacke_2x', parts['03b_Klemmbacke']['proto'], [flip], 2))
     out.append(('04_Trommel_unten', parts['04_Trommel_unten']['drum'][0], [flip], 1))
     out.append(('05_Lagerring', parts['05_Lagerring']['drum'][0], [], 1))
     out.append(('06_Trommel_oben', parts['06_Trommel_oben']['drum'][0], [flip], 1))
@@ -1267,6 +1414,36 @@ def write_stl(body, path):
                 f.write(struct.pack('<3f', *p))
             f.write(b'\x00\x00')
     return n
+
+
+def export_anker_set(folder):
+    """STLs fuer den verstellbaren Hornanker (Nur-Lese-Lauf): Basis und Klemmbacke kopfueber (0,4 mm)
+    und der obere Trommeldeckel mit Zugangsloechern (0,8 mm, wie 06 gedruckt)."""
+    global ACCESS_HOLES
+    if not os.path.isdir(folder):
+        os.makedirs(folder)
+    set_fits('04')
+    up = [m_rot(180, (1, 0, 0))]
+    items = [('03a_Anker_Basis', part_anker_basis(), up),
+             ('03b_Klemmbacke_2x', part_klemmbacke(), up)]
+    set_fits('08')
+    old = ACCESS_HOLES
+    ACCESS_HOLES = True
+    try:
+        p8 = build()
+    finally:
+        ACCESS_HOLES = old
+    items.append(('06_Trommel_oben_Zugang', p8['06_Trommel_oben']['drum'][0], [m_rot(180, (1, 0, 0))]))
+    res = []
+    for name, body, mats in items:
+        b = cp(body)
+        xf(b, *mats)
+        bb = bbox(b)
+        xf(b, m_tr(-(bb[0] + bb[3]) / 2.0, -(bb[1] + bb[4]) / 2.0, -bb[2]))
+        tri = write_stl(b, os.path.join(folder, name + '.stl'))
+        bb = bbox(b)
+        res.append('%-30s %6.1f x %6.1f x %5.1f mm  %6.1f cm3  %6d Dreiecke' % (name, bb[3] - bb[0], bb[4] - bb[1], bb[5] - bb[2], b.volume, tri))
+    return res
 
 
 def export_stl_ro(parts, folder, nozzle=None):

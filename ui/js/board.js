@@ -270,10 +270,14 @@ export function mountBoard(root) {
     for (const [key, a] of [['L', g.anchor_left], ['R', g.anchor_right]]) {
       const [ax, ay] = w2s(a[0], a[1]), r = Math.max(5, g.pulley_pitch_radius_mm * view.scale);
       if (pen) {
-        const [px, py] = w2s(pen[0], pen[1]);
-        ctx.strokeStyle = th.belt; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(px, py); ctx.stroke();
-        const len = Math.hypot(pen[0] - a[0], pen[1] - a[1]);
-        label(`${fmt(len, 1)} mm`, (ax + px) / 2 + 8, (ay + py) / 2, th.rink);
+        // the belts end at the gondola's attach points above the pen (like the real belts), not at the pen tip
+        const s = (g.attach_half_spacing_mm ?? 0) * (key === 'L' ? -1 : 1), hh = g.attach_height_mm ?? 0;
+        const end = [pen[0] + s, pen[1] + hh];
+        const [ex, ey] = w2s(end[0], end[1]), [px, py] = w2s(pen[0], pen[1]);
+        ctx.strokeStyle = th.belt; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(ex, ey); ctx.stroke();
+        if (hh > 0) { ctx.globalAlpha = .45; ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(px, py); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; }
+        const len = Math.hypot(end[0] - a[0], end[1] - a[1]);
+        label(`${fmt(len, 1)} mm`, (ax + ex) / 2 + 8, (ay + ey) / 2, th.rink);
       }
       ctx.fillStyle = th.surface; ctx.strokeStyle = th.edge; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(ax, ay, r, 0, 7); ctx.fill(); ctx.stroke();
@@ -366,8 +370,8 @@ export function mountBoard(root) {
   function updateReadout() {
     const cfg = store.get('config'), st = store.get('state');
     if (!hover || !cfg) { readout.hidden = true; return; }
-    const [x, y] = hover, b = cfg.board, m = b.margin_mm;
-    const inside = x >= m && x <= b.width_mm - m && y >= m && y <= b.height_mm - m;
+    const [x, y] = hover, b = cfg.board, [ml, mb, mr, mt] = sideMargins(b);
+    const inside = x >= ml && x <= b.width_mm - mr && y >= mb && y <= b.height_mm - mt;
     let txt = `X ${fmt(x, 1)}  Y ${fmt(y, 1)} mm`;
     const p = st?.reference?.set ? st.position?.physical : null;
     if (p) txt += `  · Distance to gondola ${fmt(Math.hypot(x - p[0], y - p[1]), 1)} mm`;
@@ -443,7 +447,7 @@ export function mountBoard(root) {
     } else simChip.hidden = true;
   }
 
-  store.on(['state', 'config', 'preview', 'trace', 'target', 'calib', 'tab', 'camTrack', 'occupancy'], () => { updateNotes(); updateReadout(); invalidate(); });
+  store.on(['state', 'config', 'preview', 'trace', 'target', 'calib', 'tab', 'moreOpen', 'camTrack', 'occupancy'], () => { updateNotes(); updateReadout(); invalidate(); });
   store.on('config', () => { if (view.mode !== 'user') fit(view.mode); });
   readTheme(); resize(); updateNotes();
 }

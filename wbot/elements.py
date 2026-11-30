@@ -7,7 +7,6 @@ job plots) and reports each element's bounding box and stroke range so the UI ca
 """
 from __future__ import annotations
 
-import io
 import logging
 import math
 import os
@@ -65,10 +64,6 @@ def _scale_to(strokes: list[Stroke], size: float) -> list[Stroke]:
     span = float((a.max(axis=0) - a.min(axis=0)).max())
     k = size / span if span > 1e-9 else 1.0
     return [Stroke(s.pts * k, s.color) for s in strokes]
-
-
-def _recolor(strokes: list[Stroke], color: int) -> list[Stroke]:
-    return [Stroke(s.pts, color) for s in strokes]
 
 
 # ------------------------------------------------------------------------------------------------ emoji

@@ -43,10 +43,6 @@ class TraceSeg:
     pen_down: bool
     color_slot: int
 
-    def as_list(self) -> list:
-        return [self.x0, self.y0, self.x1, self.y1, self.pen_down, self.color_slot]
-
-
 _OVERRIDE_KEYS = {
     "anchor_left", "anchor_right",                  # absolute (x, y)
     "anchor_left_dx", "anchor_left_dy", "anchor_right_dx", "anchor_right_dy",
@@ -233,7 +229,3 @@ class Plant:
         with self.lock:
             self.trace.clear()
             self._full_warned = False
-
-    def trace_since(self, index: int = 0) -> list[TraceSeg]:
-        with self.lock:
-            return self.trace[index:]

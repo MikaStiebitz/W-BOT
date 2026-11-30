@@ -122,7 +122,7 @@ def test_servo_pulse_windows_equal_servomodel():
     assert (pen["motor0"]["rc_servo"]["min_pulse_us"], pen["motor0"]["rc_servo"]["max_pulse_us"]) == (1256, 1744)
     assert (pen["homing"]["mpos_mm"], pen["max_travel_mm"]) == (-44.0, 88.0)
     assert (rev["motor0"]["rc_servo"]["min_pulse_us"], rev["motor0"]["rc_servo"]["max_pulse_us"]) == (1134, 1866)
-    assert (rev["homing"]["mpos_mm"], rev["max_travel_mm"]) == (0.0, 132.0)
+    assert (rev["homing"]["mpos_mm"], rev["max_travel_mm"]) == (-66.0, 132.0)   # axis 0 = middle slot
     assert (pen["motor0"]["rc_servo"]["output_pin"], rev["motor0"]["rc_servo"]["output_pin"]) == ("gpio.4", "gpio.32")
 
 
@@ -273,7 +273,7 @@ Grbl 3.9 [FluidNC v3.9.9 (wifi) '$' for help]
 [MSG:INFO: Axis X (-2700.000,0.000)]
 [MSG:INFO: Axis Y (-2700.000,0.000)]
 [MSG:INFO: Axis Z (-44.000,44.000)]
-[MSG:INFO: Axis A (0.000,132.000)]
+[MSG:INFO: Axis A (-66.000,66.000)]
 [MSG:INFO: Kinematic system: WallPlotter]
 [MSG:INFO: Init Done]
 """
@@ -282,7 +282,7 @@ Grbl 3.9 [FluidNC v3.9.9 (wifi) '$' for help]
 def test_boot_log_good():
     assert check_boot_log(GOOD_LOG, CFG) == []
     assert check_boot_log(GOOD_LOG) == []
-    no_rev = GOOD_LOG.replace("Axis count 4", "Axis count 3").replace("[MSG:INFO: Axis A (0.000,132.000)]\n", "")
+    no_rev = GOOD_LOG.replace("Axis count 4", "Axis count 3").replace("[MSG:INFO: Axis A (-66.000,66.000)]\n", "")
     assert check_boot_log(no_rev, CFG_NO_REV) == []
 
 
@@ -311,9 +311,43 @@ def test_boot_log_axis_count_and_ranges():
     assert [i.key for i in wrong_count] == ["axis_count"]
     old_range = check_boot_log(GOOD_LOG.replace("(-44.000,44.000)", "(0.000,180.000)"), CFG)
     assert [i.key for i in old_range] == ["axis_range.Z"]
-    neg = check_boot_log(GOOD_LOG.replace("(0.000,132.000)", "(-132.000,0.000)"), CFG)    # D-030 failure
+    neg = check_boot_log(GOOD_LOG.replace("(-66.000,66.000)", "(-132.000,0.000)"), CFG)    # D-030 failure
     assert [i.key for i in neg] == ["axis_range.A"]
     unexpected_a = check_boot_log(GOOD_LOG.replace("Axis count 4", "Axis count 3"), CFG_NO_REV)
     assert {i.key for i in unexpected_a} == {"axis_range.A"}
     no_count = check_boot_log(GOOD_LOG.replace("[MSG:INFO: Axis count 4]\n", ""), CFG)
     assert [(i.severity, i.key) for i in no_count] == [("warn", "axis_count")]
+
+
+# --- servo zero: power-up position and trim ---------------------------------------------------
+
+def test_servo_axis_zero_is_the_middle_for_both_servos():
+    """FluidNC drives every servo axis to 0 at power-up; that must be the middle, not a window end."""
+    from wbot.config import RevolverServo
+    cfg = CFG
+    for spec in (cfg.servos.pen, cfg.servos.revolver):
+        m = ServoModel(spec)
+        assert abs(m.angle_for_axis(0.0)) < 0.5, spec.axis
+        assert abs(m.axis_value(0.0)) < 0.5, spec.axis
+    with pytest.raises(ValueError, match="power-up"):
+        RevolverServo(axis_min=0.0)            # the old 0..132 axis: boot at the -66 deg end
+
+
+def test_servo_trim_shifts_the_window_and_boot_pulse():
+    from wbot.config import RevolverServo
+    m0 = ServoModel(RevolverServo())
+    m1 = ServoModel(RevolverServo(trim_deg=5.0))
+    shift = 5.0 * 1000.0 / 180.0
+    assert abs((m1.fw_min_us - m0.fw_min_us) - shift) <= 1
+    assert abs((m1.fw_max_us - m0.fw_max_us) - shift) <= 1
+    # slot angles keep their axis values (the window moved with the trim) and the boot pulse is the trimmed centre
+    assert abs(m1.axis_value(60.0) - m0.axis_value(60.0)) < 0.5
+    assert abs(m1.pulse_us(0.0) - (1500.0 + shift)) < 1e-6
+    boot_pulse = m1.fw_min_us + (0.0 - 66.0 * -1) / 132.0 * (m1.fw_max_us - m1.fw_min_us)
+    assert abs(boot_pulse - m1.pulse_us(0.0)) < 1.0
+
+
+def test_generated_revolver_axis_is_centred():
+    cfg = CFG
+    a = expected_config(cfg)["axes"]["a"]
+    assert (a["homing"]["mpos_mm"], a["max_travel_mm"]) == (-66.0, 132.0)

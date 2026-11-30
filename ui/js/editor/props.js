@@ -49,9 +49,9 @@ export function mountProps(root) {
     const actions = h('div', { class: 'row prop-actions' },
       mk('copy', 'Duplicate', () => M.duplicate(el.id)), mk('front', 'To front', () => M.reorder(el.id, 'front')),
       mk('back', 'To back', () => M.reorder(el.id, 'back')), h('span', { class: 'grow' }), mk('trash', 'Delete', () => M.remove(el.id), 'danger'));
-    holder.append(typePanel?.el ?? null,
+    holder.append(...[typePanel?.el,
       el.type === 'image' ? null : h('div', { class: 'row-s' }, h('span', { class: 'field-label', style: { flex: 'none', width: '64px' } }, el.type === 'plot' ? 'Axes pen' : 'Pen'), pen.el),
-      h('div', { class: 'grid2' }, px.el, py.el), rot.el, actions);
+      h('div', { class: 'grid2' }, px.el, py.el), rot.el, actions].filter(Boolean));
     return { typePanel, pen, px, py, rot };
   }
 

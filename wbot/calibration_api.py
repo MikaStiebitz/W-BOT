@@ -31,7 +31,11 @@ def calibration_targets(machine: Machine, n_x: int = 5, n_y: int = 4, inset_mm: 
     arm = float(inset_mm)
     out: dict[str, Any] = {"targets": [[round(x, 3), round(y, 3)] for x, y in pts]}
     if 2.0 <= arm <= 20.0 and 2 <= n_x <= 15 and 2 <= n_y <= 11:
-        out["pattern"] = {"id": "crosshair-points", "params": {"cols": int(n_x), "rows": int(n_y), "arm_mm": arm}}
+        params = {"cols": int(n_x), "rows": int(n_y), "arm_mm": arm}
+        slot = machine.revolver_slot() if machine.client is not None else None
+        if slot:                       # any pen measures: draw with the one in the writing slot, never turn the revolver
+            params["color"] = slot - 1
+        out["pattern"] = {"id": "crosshair-points", "params": params}
     return out
 
 
