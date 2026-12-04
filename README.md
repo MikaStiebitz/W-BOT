@@ -5,10 +5,10 @@
 > 🚧 **Early stage, work in progress.** The design and the software are evolving quickly; see [Status](#status).
 
 <p align="center">
-  <img src="docs/img/hero.gif" alt="Animation of the gondola: write, lift, turn the drum, lower the next pen" width="720">
+  <img src="docs/img/hero.gif" alt="Animation of the pen revolver: draw, lift the pen, turn the drum, lower the next colour" width="720">
 </p>
 
-*Colour change: lift the active pen, turn the drum, lower the next pen. Real printed parts from the Fusion model.*
+*Colour change: lift the active pen, turn the drum, lower the next pen. Rendered from the current Fusion model ([how](docs/preview/README.md)).*
 
 ## Features
 
@@ -24,8 +24,8 @@
 | 🖨️ **Printable, open** | Fusion archive, STL and ready Bambu Studio project included |
 
 <p align="center">
-  <img src="docs/img/ui-simulator.png" alt="Web UI drawing a pentagram in the simulator" width="720"><br>
-  <sub>Web UI in simulator mode: drop an image, see the traced pen paths, press Draw</sub>
+  <img src="docs/img/ui-simulator.png" alt="Web UI in the simulator, part-way through drawing text, a formula, a symbol and a plot in three colours" width="720"><br>
+  <sub>Web UI in simulator mode: place text, formulas, plots or a traced image, see the pen paths, press Draw</sub>
 </p>
 
 ## Build one
@@ -63,7 +63,7 @@ Each hardware revision gets its own folder; see the [CHANGELOG](CHANGELOG.md).
 | `v1.0/` | Hardware version 1.0: `cad/` and build guides |
 | `wbot/`, `ui/`, `wbot_tests/` | Host software, web UI, tests |
 | `config/wbot.yaml` | Machine configuration |
-| `docs/` | Software guide |
+| `docs/` | Software guide; `docs/preview/` renders the pictures on this page |
 
 `wbbot/`, `web/` and `tests/` are the previous software generation and are being phased out.
 

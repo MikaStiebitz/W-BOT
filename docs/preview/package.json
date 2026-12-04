@@ -1,0 +1,15 @@
+{
+  "name": "wbot-preview",
+  "private": true,
+  "type": "module",
+  "description": "Renders the README previews (revolver animation, UI screenshot)",
+  "scripts": {
+    "hero": "node render.mjs hero",
+    "sprite": "node render.mjs sprite",
+    "ui": "node ui-screenshot.mjs"
+  },
+  "dependencies": {
+    "playwright": "^1.50.0",
+    "three": "0.160.0"
+  }
+}

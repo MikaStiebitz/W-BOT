@@ -1,0 +1,248 @@
+<!doctype html>
+<!-- Revolver animation for the README, drawn from the Fusion mesh export. See README.md in this folder. -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; background: #fff; overflow: hidden; }
+  #stage { position: relative; }
+  canvas { display: block; }
+  #ui { position: absolute; inset: 0; pointer-events: none; font-family: 'Inter', system-ui, sans-serif; color: #14181d; }
+  #bar { position: absolute; left: 3%; right: 3%; top: 4.4%; display: flex; align-items: center; gap: .55em; }
+  .step { border-radius: 99em; padding: .5em 1.05em .52em .55em; background: rgba(255,255,255,.9); border: .11em solid #e1e5ea; color: #8d95a0; font-weight: 600; font-size: 1.12em; display: flex; align-items: center; gap: .5em; }
+  .step em { font-style: normal; width: 1.55em; height: 1.55em; border-radius: 50%; background: #eef0f3; color: #6f7782; display: grid; place-items: center; font-size: .82em; font-weight: 700; }
+  .step.on { color: #14181d; border-color: var(--pen); box-shadow: 0 .25em .9em rgba(20,30,50,.12); }
+  .step.on em { background: var(--pen); color: #fff; }
+  #pen { margin-left: auto; display: flex; align-items: center; gap: .5em; font-weight: 650; font-size: 1.12em; background: rgba(255,255,255,.9); border: .11em solid #e1e5ea; border-radius: 99em; padding: .5em 1.05em .52em .6em; }
+  #pen i { width: 1.2em; height: 1.2em; border-radius: 50%; background: var(--pen); display: block; }
+  #desc { position: absolute; left: 3.4%; top: 14.2%; font-size: 1.22em; color: #4a525c; font-weight: 500; max-width: 29%; line-height: 1.32; }
+  #desc b { display: block; font-size: 1.75em; color: #14181d; letter-spacing: -.02em; font-weight: 750; margin-bottom: .12em; }
+</style>
+<script type="importmap">{ "imports": { "three": "./node_modules/three/build/three.module.js", "three/addons/": "./node_modules/three/examples/jsm/" } }</script>
+</head>
+<body>
+<div id="stage">
+  <div id="ui">
+    <div id="bar">
+      <div class="step" data-s="draw"><em>1</em>Draw</div>
+      <div class="step" data-s="lift"><em>2</em>Lift</div>
+      <div class="step" data-s="turn"><em>3</em>Turn</div>
+      <div class="step" data-s="lower"><em>4</em>Lower</div>
+      <div id="pen"><i></i><span id="penname"></span></div>
+    </div>
+    <div id="desc"><b id="dh"></b><span id="dt"></span></div>
+  </div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const Q = new URLSearchParams(location.search);
+const W = +(Q.get('w') || 800), H = +(Q.get('h') || 500), SS = +(Q.get('ss') || 2);
+const OVERLAY = Q.get('overlay') !== '0';
+const stage = document.getElementById('stage');
+stage.style.width = W + 'px'; stage.style.height = H + 'px';
+document.getElementById('ui').style.fontSize = (W / 800 * 11) + 'px';
+if (!OVERLAY) document.getElementById('ui').style.display = 'none';
+
+/* ---------- constants from v1.0/cad/source/gondola_v2_fusion.py ---------- */
+const AY = 34;                      // drum axis (x = 0, y = 34)
+const JOINT_Y = -32.3, CRANK_R = 6.3, LINK_L = 14.0, JOINT_Z_UP = 52.0, CRANK_Z = JOINT_Z_UP - LINK_L - CRANK_R;
+const B_SWING = 88, PEN_STROKE = 5.0;
+const RAD = Math.PI / 180;
+function crank(deg) {
+  const a = deg * RAD, py = JOINT_Y - CRANK_R * Math.sin(a), pz = CRANK_Z + CRANK_R * Math.cos(a);
+  const jz = pz + Math.sqrt(LINK_L ** 2 - (py - JOINT_Y) ** 2);
+  return { py, pz, jz, dz: jz - JOINT_Z_UP, tilt: Math.atan2(JOINT_Y - py, jz - pz) };
+}
+const C88 = crank(B_SWING);
+
+/* ---------- look ---------- */
+const PENS = [
+  { name: 'Black', hex: '#1b1d21', slot: 60 },
+  { name: 'Red', hex: '#e23a2e', slot: 0 },
+  { name: 'Blue', hex: '#1f6fe0', slot: -60 },
+];
+const COL = {
+  frame: '#e4e7eb', frame2: '#cfd4da', drum: '#17a39b', sled: '#f3f4f6', lift: '#ff8a1f', servo: '#23272d',
+  steel: '#c9ced4', screw: '#3a3f46', horn: '#f4f4f1', belt: '#2a2d31', arm: '#cfd4da',
+};
+function look(body) {
+  const m = (c, o = {}) => ({ color: c, roughness: 0.62, metalness: 0.0, ...o });
+  if (/^REF_Lumocolor_(\d)/.test(body)) return m(PENS[+RegExp.$1 - 1].hex, { roughness: 0.35 });
+  if (/Mitnehmerstift|608ZZ/.test(body)) return m(COL.steel, { roughness: 0.25, metalness: 0.9 });
+  if (/^REF_Servo/.test(body)) return m(COL.servo, { roughness: 0.4 });
+  if (/^REF_Horn/.test(body)) return m(COL.horn);
+  if (/^REF_Schraube/.test(body)) return m(COL.screw, { roughness: 0.35, metalness: 0.7 });
+  if (/^(04_|06_)/.test(body)) return m(COL.drum, { roughness: 0.5 });
+  if (/^(07_|49_)/.test(body)) return m(COL.sled);
+  if (/^(11_|13_|14_)/.test(body)) return m(COL.lift, { roughness: 0.5 });
+  if (/^(27_|28_|03a_|03c_)/.test(body)) return m('#aeb6c0');
+  if (/^(10_|12_)/.test(body)) return m(COL.frame2);
+  if (/^17_/.test(body)) return m('#2b2e33', { roughness: 0.8 });
+  if (/^(15_|16_|24_)/.test(body)) return m(COL.arm);
+  return m(COL.frame);
+}
+
+/* ---------- renderer ---------- */
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(SS); renderer.setSize(W, H);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+stage.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#ffffff');
+const pm = new THREE.PMREMGenerator(renderer);
+scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+
+const camera = new THREE.PerspectiveCamera(24, W / H, 50, 6000);
+const CAM = { az: +(Q.get('az') ?? 32), el: +(Q.get('el') ?? -22), dist: +(Q.get('dist') ?? 530), tx: +(Q.get('tx') ?? -62), ty: +(Q.get('ty') ?? 26), tz: +(Q.get('tz') ?? 62), fov: +(Q.get('fov') ?? 24) };
+function placeCam() {
+  const a = CAM.az * RAD, e = CAM.el * RAD;
+  camera.fov = CAM.fov; camera.aspect = W / H; camera.updateProjectionMatrix();
+  camera.position.set(CAM.tx + CAM.dist * Math.sin(a) * Math.cos(e), CAM.ty + CAM.dist * Math.sin(e), CAM.tz + CAM.dist * Math.cos(a) * Math.cos(e));
+  camera.up.set(0, 1, 0); camera.lookAt(CAM.tx, CAM.ty, CAM.tz);
+}
+placeCam();
+
+scene.add(new THREE.HemisphereLight('#ffffff', '#c9d0da', 0.55));
+const sun = new THREE.DirectionalLight('#ffffff', 2.3);
+sun.position.set(260, 330, 520); sun.target.position.set(0, 30, 0); scene.add(sun, sun.target);
+sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096); sun.shadow.radius = 5; sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.6;
+Object.assign(sun.shadow.camera, { left: -260, right: 260, top: 300, bottom: -260, near: 50, far: 1400 }); sun.shadow.camera.updateProjectionMatrix();
+const fill = new THREE.DirectionalLight('#dfe8ff', 0.5); fill.position.set(-400, -120, 300); scene.add(fill);
+
+/* ---------- whiteboard + trail (board content moves, gondola stays in frame) ---------- */
+const board = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), new THREE.ShadowMaterial({ color: '#1b2a44', opacity: 0.13 }));
+board.receiveShadow = true; scene.add(board);
+const trailGroup = new THREE.Group(); scene.add(trailGroup);
+const SEG = 120, AMP = 30, LINE_W = 2.4;
+const pathAt = (s) => new THREE.Vector2(AMP * Math.sin(2 * Math.PI * s / SEG) , s);
+const trailMats = PENS.map((p) => new THREE.MeshBasicMaterial({ color: p.hex }));
+function buildTrail(sNow, firstPen) {
+  // firstPen draws the stretch [k*SEG, (k+1)*SEG] that contains ... colours repeat with period 3*SEG
+  trailGroup.clear();
+  const o = pathAt(sNow);
+  const s0 = sNow - 520;
+  for (let k = Math.floor(s0 / SEG); k * SEG < sNow; k++) {
+    const a = Math.max(s0, k * SEG), b = Math.min(sNow, (k + 1) * SEG);
+    if (b - a < 0.05) continue;
+    const n = Math.max(2, Math.ceil((b - a) / 1.2)), pos = [], idx = [];
+    for (let i = 0; i <= n; i++) {
+      const s = a + (b - a) * i / n, p = pathAt(s), q = pathAt(s + 0.01);
+      const t = q.sub(p.clone()).normalize(), nx = -t.y, ny = t.x;
+      pos.push(p.x + nx * LINE_W / 2 - o.x, p.y + ny * LINE_W / 2 - o.y, 0.12, p.x - nx * LINE_W / 2 - o.x, p.y - ny * LINE_W / 2 - o.y, 0.12);
+      if (i < n) idx.push(2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2);
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
+    const pen = (((k + firstPen) % 3) + 3) % 3;
+    const mesh = new THREE.Mesh(g, trailMats[pen]); mesh.material.side = THREE.DoubleSide; trailGroup.add(mesh);
+    // round caps where a colour starts/ends
+    for (const s of [a, b]) { const p = pathAt(s); const c = new THREE.Mesh(new THREE.CircleGeometry(LINE_W / 2, 20), trailMats[pen]); c.position.set(p.x - o.x, p.y - o.y, 0.12); trailGroup.add(c); }
+  }
+}
+
+/* ---------- gondola ---------- */
+const gondola = new THREE.Group(); scene.add(gondola);
+const drum = new THREE.Group(); drum.position.set(0, AY, 0); gondola.add(drum);
+const drumInner = new THREE.Group(); drumInner.position.set(0, -AY, 0); drum.add(drumInner);
+const sleds = [0, 1, 2].map(() => { const g = new THREE.Group(); drumInner.add(g); return g; });
+const slide = new THREE.Group(); gondola.add(slide);
+const crankG = new THREE.Group(); crankG.position.set(0, JOINT_Y, CRANK_Z); gondola.add(crankG);
+const crankInner = new THREE.Group(); crankInner.position.set(0, -JOINT_Y, -CRANK_Z); crankG.add(crankInner);
+const rodG = new THREE.Group(); gondola.add(rodG); rodG.matrixAutoUpdate = false;
+const fixed = new THREE.Group(); gondola.add(fixed);
+
+function groupOf(body) {
+  let m;
+  if ((m = /^(07_Stiftschlitten|49_Stifthuelse|REF_Lumocolor|REF_Mitnehmerstift|REF_Schrauben_Stifthuelse|REF_Schrauben_Schlitten)_(\d)$/.exec(body))) return sleds[+m[2] - 1];
+  if (/^(04_|06_|27_|REF_Servo_A_gross|REF_Schrauben_Traeger)/.test(body)) return drumInner;
+  if (/^11_/.test(body)) return slide;
+  if (/^(14_|REF_Horn_B)/.test(body)) return crankInner;
+  if (/^13_/.test(body)) return rodG;
+  return fixed;
+}
+const HIDE = /^(REF_Horn_A$|REF_Servo_A$)/;
+const data = await (await fetch(Q.get('meshes') || '../../v1.0/cad/montage_export/meshes_v39_gondola.json')).json();
+for (const it of data) {
+  if (!it.vis || HIDE.test(it.body)) continue;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(it.pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(it.nrm, 3));
+  g.setIndex(it.idx);
+  const mat = new THREE.MeshStandardMaterial(look(it.body));
+  const mesh = new THREE.Mesh(g, mat); mesh.castShadow = true; mesh.receiveShadow = true; mesh.name = it.body;
+  if (/^06_/.test(it.body)) { mat.transparent = true; mat.opacity = +(Q.get('lid') ?? 0.3); mat.depthWrite = false; mat.side = THREE.DoubleSide; mesh.castShadow = false; mesh.renderOrder = 5; }
+  groupOf(it.body).add(mesh);
+  if (!/^(06_|REF_Schraube|17_)/.test(it.body)) {
+    const e = new THREE.LineSegments(new THREE.EdgesGeometry(g, 32), new THREE.LineBasicMaterial({ color: '#10151c', transparent: true, opacity: /Lumocolor|Servo/.test(it.body) ? 0.12 : 0.26 }));
+    mesh.add(e);
+  }
+}
+// GT2 belts running up to the two motors (the "V")
+for (const sx of [-1, 1]) {
+  const len = 900, dir = new THREE.Vector2(sx * 0.62, 0.785).normalize();
+  const b = new THREE.Mesh(new THREE.BoxGeometry(1.6, len, 6), new THREE.MeshStandardMaterial({ color: COL.belt, roughness: 0.75 }));
+  b.castShadow = true;
+  b.position.set(sx * 8 + dir.x * len / 2, 186 + dir.y * len / 2, 41); b.rotation.z = -Math.atan2(dir.x, dir.y); gondola.add(b);
+}
+
+const DESC = {
+  draw: ['Draw', 'The active pen rests on the board. The lifter pad hangs clear below its steel pin.'],
+  lift: ['Lift', 'Servo B straightens the crank. The pad raises the pen 5 mm, flush with the park ring.'],
+  turn: ['Turn', 'Servo A turns the drum. All three pins glide flat over ring and pad.'],
+  lower: ['Lower', 'The crank swings back and a spring sets the next pen on the board.'],
+};
+/* ---------- timeline ---------- */
+const ease = (x) => (x < 0 ? 0 : x > 1 ? 1 : x * x * (3 - 2 * x));
+const T_DRAW = 1.7, T_LIFT = 0.5, T_LOWER = 0.5, turnTime = (deg) => 0.5 + Math.abs(deg) / 120 * 0.6;
+const ORDER = [0, 1, 2];                       // black, red, blue, black, ...
+const phases = [];
+{ let t = 0;
+  ORDER.forEach((pen, i) => {
+    const next = ORDER[(i + 1) % 3], dturn = PENS[next].slot - PENS[pen].slot;
+    for (const [kind, d] of [['draw', T_DRAW], ['lift', T_LIFT], ['turn', turnTime(dturn)], ['lower', T_LOWER]]) { phases.push({ kind, pen, next, i, t0: t, d }); t += d; }
+  });
+  window.DURATION = t; }
+
+window.setTime = (tt) => {
+  const t = ((tt % DURATION) + DURATION) % DURATION;
+  const ph = phases.find((p) => t >= p.t0 && t < p.t0 + p.d) || phases[phases.length - 1];
+  const u = (t - ph.t0) / ph.d;
+  let crankDeg = B_SWING, slot = PENS[ph.pen].slot, active = ph.pen, s = ph.i * SEG;
+  if (ph.kind === 'draw') s += SEG * ease(u);
+  else s += SEG;
+  if (ph.kind === 'lift') crankDeg = B_SWING * (1 - ease(u));
+  if (ph.kind === 'turn') { crankDeg = 0; slot = PENS[ph.pen].slot + (PENS[ph.next].slot - PENS[ph.pen].slot) * ease(u); active = -1; }
+  if (ph.kind === 'lower') { crankDeg = B_SWING * ease(u); slot = PENS[ph.next].slot; active = ph.next; }
+  const c = crank(crankDeg);
+  drum.rotation.z = slot * RAD;
+  sleds.forEach((g, k) => {
+    // model pose: pen 2 (index 1) down, the others up
+    const zModel = k === 1 ? 0 : PEN_STROKE;
+    const z = k === active ? Math.max(0, PEN_STROKE + c.dz) : PEN_STROKE;
+    g.position.z = z - zModel;
+  });
+  slide.position.z = c.dz - C88.dz;
+  crankG.rotation.x = (crankDeg - B_SWING) * RAD;
+  // connecting rod: M = T(pin) * Rx(tilt88 - tilt) * T(-pin88)
+  const m = new THREE.Matrix4().makeTranslation(0, c.py, c.pz)
+    .multiply(new THREE.Matrix4().makeRotationX(C88.tilt - c.tilt))
+    .multiply(new THREE.Matrix4().makeTranslation(0, -C88.py, -C88.pz));
+  rodG.matrix.copy(m); rodG.matrixWorldNeedsUpdate = true;
+  buildTrail(s, 0);
+  // overlay
+  const shown = ph.kind === 'lower' || ph.kind === 'turn' ? ph.next : ph.pen;
+  const pen = PENS[ph.kind === 'turn' ? (u < 0.5 ? ph.pen : ph.next) : shown];
+  document.documentElement.style.setProperty('--pen', pen.hex);
+  document.getElementById('penname').textContent = pen.name;
+  const D = DESC[ph.kind]; document.getElementById('dh').textContent = D[0]; document.getElementById('dt').textContent = D[1];
+  document.querySelectorAll('.step').forEach((el) => el.classList.toggle('on', el.dataset.s === ph.kind));
+  renderer.render(scene, camera);
+};
+window.setCam = (o) => { Object.assign(CAM, o); placeCam(); };
+window.setTime(+(Q.get('t') || 0));
+window.READY = true;
+</script>
+</body>
+</html>
